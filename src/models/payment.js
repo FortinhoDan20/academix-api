@@ -27,6 +27,10 @@ const paymentSchema = new mongoose.Schema({
 
   },
 
+  paymentMode: String,
+
+  tranche : String,
+
   typeFee: String,
 
   modePaiement: String,
