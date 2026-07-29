@@ -5,6 +5,7 @@ const Fees = require("../models/fees");
 const Classroom = require("../models/classroom");
 const QRCode = require("qrcode");
 const AuditLogger = require("../models/auditLog");
+const Counter = require("../models/counter");
 
 const mongoose = require("mongoose");
 
@@ -52,84 +53,190 @@ const addStudent = async (req, res) => {
       throw new Error("Veuillez compléter tous les champs obligatoires.");
     }
 
+    // ================= VALIDATION OBJECT ID =================
+
+    const objectIds = {
+      yearId,
+      cycleId,
+      classroomId,
+    };
+
+    for (const [key, value] of Object.entries(objectIds)) {
+      if (!mongoose.Types.ObjectId.isValid(value)) {
+        throw new Error(`${key} invalide.`);
+      }
+    }
+
+    if (sectionId && !mongoose.Types.ObjectId.isValid(sectionId)) {
+      throw new Error("sectionId invalide.");
+    }
+
+    if (optionId && !mongoose.Types.ObjectId.isValid(optionId)) {
+      throw new Error("optionId invalide.");
+    }
+
     // ================= DATE =================
 
-    const birthDate = new Date(dateNaissance);
+    let birthDate;
 
-    if (isNaN(birthDate.getTime())) {
-      throw new Error("Format de date invalide. Utilisez YYYY-MM-DD.");
+    if (dateNaissance.includes("-")) {
+      const parts = dateNaissance.split("-");
+
+      // Cas input HTML : YYYY-MM-DD
+      if (parts[0].length === 4) {
+        birthDate = new Date(
+          Number(parts[0]),
+          Number(parts[1]) - 1,
+          Number(parts[2]),
+        );
+      }
+
+      // Cas manuel : DD-MM-YYYY
+      else {
+        birthDate = new Date(
+          Number(parts[2]),
+          Number(parts[1]) - 1,
+          Number(parts[0]),
+        );
+      }
+    }
+
+    if (!birthDate || isNaN(birthDate.getTime())) {
+      throw new Error("Date invalide. Utilisez DD-MM-YYYY.");
     }
 
     // ================= MATRICULE =================
 
     const currentYear = new Date().getFullYear();
+
     const shortYear = currentYear.toString().slice(-2);
 
-    const totalStudents = await Student.countDocuments({
-      schoolId: req.user.schoolId,
-    });
+    const counter = await Counter.findOneAndUpdate(
+      {
+        name: "student",
+        schoolId: req.user.schoolId,
+        year: currentYear,
+      },
 
-    const matricule = `${shortYear}${String(totalStudents + 1).padStart(
-      5,
-      "0",
-    )}`;
+      {
+        $inc: {
+          seq: 1,
+        },
+      },
+
+      {
+        upsert: true,
+        returnDocument: "after",
+        session,
+      },
+    );
+
+    let seq = counter.seq;
+
+    let matricule = `${shortYear}${String(seq).padStart(5, "0")}`;
+
+    // Sécurité doublon matricule
+
+    while (
+      await Student.exists({
+        schoolId: req.user.schoolId,
+        matricule,
+      }).session(session)
+    ) {
+      seq++;
+
+      await Counter.findOneAndUpdate(
+        {
+          name: "student",
+          schoolId: req.user.schoolId,
+          year: currentYear,
+        },
+
+        {
+          $set: {
+            seq,
+          },
+        },
+
+        {
+          session,
+        },
+      );
+
+      matricule = `${shortYear}${String(seq).padStart(5, "0")}`;
+    }
+
+    console.log("Matricule généré :", matricule);
 
     // ================= FRAIS =================
 
     const fees = await Fees.findOne({
       schoolId: req.user.schoolId,
       cycleId,
-      feeType: "inscription",
       status: "ONGOING",
-    });
+    }).session(session);
 
     if (!fees) {
-      throw new Error("Aucun frais scolaire configuré pour ce cycle.");
+      throw new Error("Aucun frais configuré pour ce cycle.");
+    }
+
+    // ================= CLASSE =================
+
+    const classroom = await Classroom.findById(classroomId).session(session);
+
+    if (!classroom) {
+      throw new Error("Salle de classe introuvable.");
     }
 
     const totalRegister = await Register.countDocuments({
       classroomId,
+
       yearId,
-    });
-
-    const classroom = await Classroom.findById(classroomId);
-
-    if (!classroom) {
-      return res.status(404).json({
-        message: "Salle de classe introuvable",
-      });
-    }
+    }).session(session);
 
     if (totalRegister >= classroom.nombrePlace) {
-      return res.status(400).json({
-        message: "Cette salle est déjà complète.",
-      });
+      throw new Error("Cette salle est déjà complète.");
     }
 
-    // ================= STUDENT =================
+    // ================= CREATION STUDENT =================
 
-    const student = await Student.create(
+    const students = await Student.create(
       [
         {
           schoolId: req.user.schoolId,
+
           matricule,
+
           nom,
+
           postnom,
+
           prenom,
+
           sexe,
+
           nationalite,
+
           adresse,
+
           dateNaissance: birthDate,
+
           nomPere,
+
           nomMere,
+
           telephonePere,
+
           telephoneMere,
         },
       ],
-      { session },
+
+      {
+        session,
+      },
     );
 
-    const createdStudent = student[0];
+    const createdStudent = students[0];
 
     // ================= QR CODE =================
 
@@ -139,11 +246,13 @@ const addStudent = async (req, res) => {
 
     createdStudent.qrCode = qrCode;
 
-    await createdStudent.save({ session });
+    await createdStudent.save({
+      session,
+    });
 
     // ================= REGISTER =================
 
-    const register = await Register.create(
+    const registers = await Register.create(
       [
         {
           schoolId: req.user.schoolId,
@@ -153,65 +262,58 @@ const addStudent = async (req, res) => {
           sectionId: sectionId || null,
           optionId: optionId || null,
           classroomId,
-
+          registerDate: new Date(),
           registrationFeePaid: false,
-          fraisInscription: fees.amount,
           tuitionStatus: "Unpaid",
-
-          fraisTotal: fees.total,
+          registerStatus: "ACTIVE",
+          yearStatus: "ONGOING",
+          fraisInscription: Number(fees.registerTotal),
+          tuitionFee: Number(fees.tuitionFee),
           montantPaye: 0,
-          reste: fees.total,
+          reste: Number(fees.tuitionFee),
+          paidStatus: "AUCUN_PAIEMENT",
         },
       ],
-      { session },
+
+      {
+        session,
+      },
     );
 
-    const createdRegister = register[0];
+    const createdRegister = registers[0];
 
-    // ================= AUDIT STUDENT =================
-
-/*     await AuditLogger.create({
-      req,
-      module: "STUDENT",
-      action: "CREATE",
-      description: `Nouvel élève enregistré : ${createdStudent.nom} ${createdStudent.postnom}`,
-      metadata: {
-        studentId: createdStudent._id,
-        matricule: createdStudent.matricule,
-      },
-    });
-
-    // ================= AUDIT REGISTER =================
-
-    await AuditLogger.create({
-      req,
-      module: "REGISTER",
-      action: "CREATE",
-      description: `Nouvelle inscription : ${createdStudent.nom} ${createdStudent.postnom}`,
-      metadata: {
-        registerId: createdRegister._id,
-        studentId: createdStudent._id,
-      },
-    }); */
-
-    // ================= COMMIT =================
+    // ================= VALIDATION =================
 
     await session.commitTransaction();
 
     return res.status(201).json({
       error: false,
-      message: "Élève enregistré avec succès",
+
+      message: "Élève enregistré avec succès.",
+
       data: {
         student: createdStudent,
+
         register: createdRegister,
       },
     });
   } catch (error) {
     await session.abortTransaction();
 
+      if (error.code === 11000) {
+      return res.status(400).json({
+        error: true,
+
+        message: error.keyPattern?.matricule
+          ? `Le matricule ${error.keyValue.matricule} existe déjà.`
+          : "Un doublon existe déjà.",
+      });
+    }
+
     return res.status(500).json({
       error: true,
-      message: error.message,
+
+      message: error.message || "Erreur serveur.",
     });
   } finally {
     session.endSession();

@@ -7,29 +7,35 @@ const registerSchema = new mongoose.Schema(
       ref: "School",
       required: true,
     },
+
     studentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Student",
       required: true,
     },
+
     yearId: {
-      type: String,
+      type: mongoose.Schema.Types.ObjectId,
       ref: "Year",
       required: true,
     },
+
     cycleId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Cycle",
       required: true,
     },
+
     sectionId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Section",
     },
+
     optionId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Option",
     },
+
     classroomId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Classroom",
@@ -52,7 +58,7 @@ const registerSchema = new mongoose.Schema(
       default: "Unpaid",
     },
 
-    status: {
+    registerStatus: {
       type: String,
       enum: ["ACTIVE", "COMPLETED", "CANCELLED"],
       default: "ACTIVE",
@@ -64,25 +70,50 @@ const registerSchema = new mongoose.Schema(
       default: "ONGOING",
     },
 
-    // 💰 Gestion financière
+    // Gestion financière
     fraisInscription: {
       type: Number,
       required: true,
+      min: 0,
     },
-    fraisTotal: {
+
+    tuitionFee: {
       type: Number,
       required: true,
+      min: 0,
     },
+
     montantPaye: {
       type: Number,
       default: 0,
+      min: 0,
     },
+
     reste: {
       type: Number,
-      required: true,
+      default: 0,
+      min: 0,
+    },
+
+    paidStatus: {
+      type: String,
+      enum: ["AUCUN_PAIEMENT", "PAIEMENT_ENCOURS", "SOLDE"],
+      default: "AUCUN_PAIEMENT",
     },
   },
-  { timestamps: true },
+  { timestamps: true }
+);
+
+// Index utiles
+registerSchema.index({ schoolId: 1, yearId: 1 });
+registerSchema.index({ classroomId: 1 });
+registerSchema.index({ cycleId: 1 });
+registerSchema.index({ sectionId: 1 });
+registerSchema.index({ optionId: 1 });
+registerSchema.index({ studentId: 1 });
+registerSchema.index(
+  { studentId: 1, yearId: 1 },
+  { unique: true }
 );
 
 module.exports = mongoose.model("Register", registerSchema);

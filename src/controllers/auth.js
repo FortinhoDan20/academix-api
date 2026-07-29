@@ -288,6 +288,7 @@ const loginUser = asyncHandler(async (req, res) => {
         nomUtilisateur: user.nomUtilisateur,
         role: user.role,
         schoolId: user.schoolId,
+        exempt: user.exempt,
         isAuthenticated: user.isAuthenticated,
         lastLogin: user.lastLogin,
       },

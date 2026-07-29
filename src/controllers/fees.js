@@ -15,83 +15,97 @@ const createFees = asyncHandler(async (req, res) => {
     const {
       cycleId,
       yearId,
-      amount,
-      feeType,
-      otherMotif,
+      registerFee,
+      tuitionFee,
     } = req.body;
 
     // 📌 VALIDATION BASIC
-    if (!cycleId || !yearId || !feeType || amount === undefined) {
+    if (
+      !cycleId ||
+      !yearId ||
+      registerFee === undefined ||
+      tuitionFee === undefined
+    ) {
       return res.status(400).json({
         success: false,
         message: "Champs obligatoires manquants",
       });
     }
 
-    const baseAmount = Number(amount);
+    const baseAmount = Number(registerFee);
+    const tuitionAmount = Number(tuitionFee);
 
     if (isNaN(baseAmount) || baseAmount <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Montant invalide",
+        message: "Frais d'inscription invalide",
+      });
+    }
+
+    if (isNaN(tuitionAmount) || tuitionAmount < 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Frais scolaires invalides",
       });
     }
 
     // 💰 LOGIQUE MÉTIER
     const SYSTEM_FEE = 5;
 
-    let systemFee = 0;
+    const systemFee = SYSTEM_FEE;
 
-    if (feeType === "inscription") {
-      systemFee = SYSTEM_FEE;
+    const registerTotal = baseAmount + systemFee;
+
+    // Total général demandé à l'élève
+    const total = registerTotal + tuitionAmount;
+
+    // 📌 Rechercher les frais en cours du même cycle
+    const feesOngoing = await Fees.findOne({
+      schoolId: req.user.schoolId,
+      cycleId,
+      status: "ONGOING",
+    });
+
+    // Archiver l'ancien s'il existe
+    if (feesOngoing) {
+      await Fees.findByIdAndUpdate(
+        feesOngoing._id,
+        { status: "ANTERIOR" }
+      );
     }
-
-    // ⚠️ VALIDATION BUSINESS RULE
-    if (feeType === "other" && !otherMotif) {
-      return res.status(400).json({
-        success: false,
-        message: "Le motif est obligatoire pour les frais autres",
-      });
-    }
-
-    const total = baseAmount + systemFee;
-
-    const feesOngoing = await Fees.findOne({ status:"ONGOING" })
-
-    if(!feesOngoing){
-      return res.status(400).json({
-        success: false,
-        message: "le frais en cours n'existe pas"
-      })
-    }
-
-    await Fees.findByIdAndUpdate(feesOngoing._id, { status:"ANTERIOR"})
 
     // 💾 SAVE
     const fees = await Fees.create({
       schoolId: req.user.schoolId,
       cycleId,
       yearId,
-      feeType,
-      amount: baseAmount,
-      otherMotif: feeType === "other" ? otherMotif : null,
+
+      registerFee: baseAmount,
       systemFee,
+      registerTotal,
+
+      tuitionFee: tuitionAmount,
+
       total,
+
+      status: "ONGOING",
     });
 
     return res.status(201).json({
       success: true,
-      message: "Frais enregistré avec succès",
+      message: "Frais enregistrés avec succès",
       data: fees,
     });
 
   } catch (error) {
+    console.error("ERREUR createFees :", error);
+
     return res.status(500).json({
       success: false,
       message: error.message,
     });
   }
-});
+})
 
 const getAllFees = asyncHandler(async (req, res) => {
   try {

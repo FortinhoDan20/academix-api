@@ -5,6 +5,10 @@ const schoolSchema = new mongoose.Schema({
   phone: String,
   address: String,
   slug: String,
+  exempt: {
+      type: Boolean,
+      default: true,
+    },
   isActive: {
       type: Boolean,
       default: true,

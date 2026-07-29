@@ -15,6 +15,11 @@ const paymentSchema = new mongoose.Schema({
     ref: "Register",
     required: true
   },
+  yearId: {
+      type: String,
+      ref: "Year",
+      required: true,
+    },
   cashierId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "User",
@@ -23,17 +28,23 @@ const paymentSchema = new mongoose.Schema({
   amountPaid: { type: Number, required: true },
 
   month: {
-    type: Number
+    type: Number,
+    default: null
 
   },
 
-  paymentMode: String,
+  paymentMode: {
+    type: String,
+    default: null
+  },
 
-  tranche : String,
+  tranche : {
+    type: String,
+    default: null
+  },
 
   typeFee: String,
 
-  modePaiement: String,
   date: {
     type: Date,
     default: Date.now

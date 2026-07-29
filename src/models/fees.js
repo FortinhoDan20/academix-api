@@ -20,25 +20,15 @@ const feesSchema = new mongoose.Schema(
       required: true,
     },
 
-    feeType: {
-      type: String,
-      enum: ["inscription", "scolaire", "other"],
-      required: true,
-    },
 
-    otherMotif: {
-      type: String,
-      default: null,
-      required: function () {
-        return this.feeType === "other";
-      },
-      trim: true,
-    },
-
-    amount: {
+    registerFee: {
       type: Number,
-      required: true,
-      min: 0,
+      required: true
+    },
+
+    tuitionFee : {
+      type: Number,
+      required: true
     },
 
     systemFee: {
@@ -46,7 +36,7 @@ const feesSchema = new mongoose.Schema(
       default: 0,
     },
 
-    total: {
+    registerTotal: {
       type: Number,
       required: true,
     },
