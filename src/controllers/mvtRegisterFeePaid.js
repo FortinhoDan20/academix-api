@@ -71,6 +71,8 @@ const newRegisterPaid = asyncHandler(async (req, res) => {
 
       const isInscription = register.registrationFeePaid !== true;
 
+      console.log("isInscription :", isInscription)
+
       if (isInscription){
 
         const existingPayment = await Payment.findOne({
@@ -137,19 +139,7 @@ const newRegisterPaid = asyncHandler(async (req, res) => {
                   feeConfig: schoolShare,
                 });
               }
-        
-              await Register.findByIdAndUpdate(
-                registerId,
-        
-                {
-                  registrationFeePaid: true,
-        
-                },
-        
-                {
-                  returnDocument: "after",
-                },
-              ); 
+        await Register.findByIdAndUpdate(registerId,{registrationFeePaid: true,},{returnDocument: "after",},); 
         
         return res.status(201).json({
           error: false,      
@@ -158,12 +148,70 @@ const newRegisterPaid = asyncHandler(async (req, res) => {
                 
         });
       }
+      const reste = Number(register.reste || 0);
+
+      if (reste <= 0) {
+        return res.status(400).json({
+          error: true,
+          message: "Tous les frais scolaires sont déjà réglés.",
+        });
+      }
+      
+      if (montant > reste) {
+        return res.status(400).json({
+          error: true,
+      
+          message: `Le montant dépasse le reste (${reste} $).`,
+        });
+      }
+      
+      const paymentNumber = await generatePaymentNumber(req.user.schoolId);
+      const payment = await Payment.create({
+            schoolId: req.user.schoolId,      
+            yearId: register.yearId?._id || register.yearId,      
+            paymentNumber,      
+            registerId,      
+            amountPaid: montant,      
+            typeFee: "frais scolaire",      
+            month,      
+            tranche,      
+            paymentMode,      
+            cashierId: req.user.id,
+          }); 
+      
+      const newRest = Math.max(0, reste - montant);
+      const nouveauMontantPaye = Number(register.montantPaye || 0) + montant;
 
 
+       await Register.findByIdAndUpdate(
+            registerId,      
+            {
+              reste: newRest,      
+              montantPaye: nouveauMontantPaye,      
+              paidStatus: newRest === 0 ? "SOLDE" : "PAIEMENT_ENCOURS",
 
+            },
+      
+            {
+              returnDocument: "after",
+            },
+          );
+      
+        return res.status(201).json({
+            error: false,
+            message: "Le paiement a été enregistré avec succès.",
+            payment,      
+            resteAvantPaiement: reste,      
+            resteApresPaiement: newRest,
+          });
+      
 
   } catch (e) {
-    console.error("Erreur paiement :", e);
+    return res.status(500).json({
+      error: true,
+
+      message: e.message,
+    });
     
     
   }

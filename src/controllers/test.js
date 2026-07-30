@@ -191,7 +191,7 @@ const newRegisterPaid = asyncHandler(async (req, res) => {
       return res.status(400).json({
         error: true,
 
-        message: `Le montant dépasse le reste (${reste} FC).`,
+        message: `Le montant dépasse le reste (${reste} $).`,
       });
     }
 
