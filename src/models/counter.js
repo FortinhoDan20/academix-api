@@ -1,15 +1,29 @@
+
 const mongoose = require("mongoose");
 
-const counterSchema = new mongoose.Schema({
-  name: String,
-  schoolId: mongoose.Schema.Types.ObjectId,
-  year: String,
-  seq: { type: Number, default: 0 },
-});
+const counterSchema = new mongoose.Schema(
+  {
+    key: {
+      type: String,
+      required: true,
+      unique: true,
+      trim: true,
+      immutable: true,
+    },
 
-counterSchema.index(
-  { name: 1, schoolId: 1, year: 1 },
-  { unique: true }
+    sequence: {
+      type: Number,
+      required: true,
+      default: 0,
+      min: 0,
+    },
+  },
+  {
+    timestamps: true,
+    versionKey: false,
+  },
 );
 
-module.exports = mongoose.model("Counter", counterSchema);
+module.exports =
+  mongoose.models.Counter ||
+  mongoose.model("Counter", counterSchema);

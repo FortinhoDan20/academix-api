@@ -1,156 +1,140 @@
-const Fees = require("../models/fees");
-const asyncHandler = require("express-async-handler");
 
-// CREATE FEES
-const createFees = asyncHandler(async (req, res) => {
+const feesService = require("../services/feesService");
+
+// Création d'une grille tarifaire
+const createFees = async (req, res) => {
   try {
-    // 🔐 AUTH CHECK
-    if (req.user.role !== "admin") {
-      return res.status(403).json({
-        success: false,
-        message: "Vous n'êtes pas autorisé",
-      });
-    }
-
-    const {
-      cycleId,
-      yearId,
-      registerFee,
-      tuitionFee,
-    } = req.body;
-
-    // 📌 VALIDATION BASIC
-    if (
-      !cycleId ||
-      !yearId ||
-      registerFee === undefined ||
-      tuitionFee === undefined
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Champs obligatoires manquants",
-      });
-    }
-
-    const baseAmount = Number(registerFee);
-    const tuitionAmount = Number(tuitionFee);
-
-    if (isNaN(baseAmount) || baseAmount <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Frais d'inscription invalide",
-      });
-    }
-
-    if (isNaN(tuitionAmount) || tuitionAmount < 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Frais scolaires invalides",
-      });
-    }
-
-    // 💰 LOGIQUE MÉTIER
-    const SYSTEM_FEE = 5;
-
-    const systemFee = SYSTEM_FEE;
-
-    const registerTotal = baseAmount + systemFee;
-
-    // Total général demandé à l'élève
-    const total = registerTotal + tuitionAmount;
-
-    // 📌 Rechercher les frais en cours du même cycle
-    const feesOngoing = await Fees.findOne({
-      schoolId: req.user.schoolId,
-      cycleId,
-      status: "ONGOING",
-    });
-
-    // Archiver l'ancien s'il existe
-    if (feesOngoing) {
-      await Fees.findByIdAndUpdate(
-        feesOngoing._id,
-        { status: "ANTERIOR" }
-      );
-    }
-
-    // 💾 SAVE
-    const fees = await Fees.create({
-      schoolId: req.user.schoolId,
-      cycleId,
-      yearId,
-
-      registerFee: baseAmount,
-      systemFee,
-      registerTotal,
-
-      tuitionFee: tuitionAmount,
-
-      total,
-
-      status: "ONGOING",
-    });
+    const data = await feesService.createFees(
+      req.user.schoolId,
+      req.body,
+      req.user.userId || req.user._id
+    );
 
     return res.status(201).json({
-      success: true,
-      message: "Frais enregistrés avec succès",
-      data: fees,
+      error: false,
+      message: "Grille tarifaire créée avec succès.",
+      data,
     });
-
   } catch (error) {
-    console.error("ERREUR createFees :", error);
-
-    return res.status(500).json({
-      success: false,
-      message: error.message,
+    return res.status(error.status || 500).json({
+      error: true,
+      message: error.message || "Erreur lors de la création des frais.",
     });
   }
-})
+};
 
-const getAllFees = asyncHandler(async (req, res) => {
+// Liste des grilles tarifaires
+const getAllFees = async (req, res) => {
   try {
-    const fees = await Fees.find({schoolId: req.user.schoolId,}).populate({
-        path: "cycleId",
-        select: "name",
-      })
-      .populate({
-        path: "yearId",
-        select: "year",
-      }).sort({ createdAt: -1 });
+    const data = await feesService.getAllFees(
+      req.user.schoolId,
+      req.query
+    );
 
-    res.status(200).json({
-      success: true,
-      data: fees,
+    return res.status(200).json({
+      error: false,
+      count: data.length,
+      data,
     });
-
-  } catch (e) {
-    res.status(500).json({
-      success: false,
-      message: e.message,
+  } catch (error) {
+    return res.status(error.status || 500).json({
+      error: true,
+      message: error.message || "Erreur lors de la récupération des frais.",
     });
   }
-});
+};
 
-/* const getAllFees = asyncHandler(async (req, res) => {
+// Récupération d'une grille tarifaire par ID
+const getFeesById = async (req, res) => {
   try {
-    const fees = await Fees.find({
-      cycleId: req.params.id,
-      schoolId: req.user.schoolId,
-    }).sort({ createdAt: -1 });
+    const data = await feesService.getFeesById(
+      req.user.schoolId,
+      req.params.id
+    );
 
-    res.status(200).json({
-      success: true,
-      data: fees,
+    return res.status(200).json({
+      error: false,
+      data,
     });
-
-  } catch (e) {
-    res.status(500).json({
-      success: false,
-      message: e.message,
+  } catch (error) {
+    return res.status(error.status || 500).json({
+      error: true,
+      message: error.message || "Erreur lors de la récupération de la grille tarifaire.",
     });
   }
-}); */
+};
 
+// Récupération des frais par cycle et année scolaire
+const getFeesByCycle = async (req, res) => {
+  try {
+    const data = await feesService.getFeesByCycle(
+      req.user.schoolId,
+      req.params.cycleId,
+      req.params.yearId
+    );
 
+    return res.status(200).json({
+      error: false,
+      data,
+    });
+  } catch (error) {
+    return res.status(error.status || 500).json({
+      error: true,
+      message: error.message || "Erreur lors de la récupération des frais.",
+    });
+  }
+};
 
-module.exports = { createFees, getAllFees };
+// Modification d'une grille tarifaire
+const updateFees = async (req, res) => {
+  try {
+    const data = await feesService.updateFees(
+      req.user.schoolId,
+      req.params.id,
+      req.body,
+      req.user.userId || req.user._id
+    );
+
+    return res.status(200).json({
+      error: false,
+      message: "Grille tarifaire modifiée avec succès.",
+      data,
+    });
+  } catch (error) {
+    return res.status(error.status || 500).json({
+      error: true,
+      message: error.message || "Erreur lors de la modification des frais.",
+    });
+  }
+};
+
+// Archivage d'une grille tarifaire
+const archiveFees = async (req, res) => {
+  try {
+    const data = await feesService.archiveFees(
+      req.user.schoolId,
+      req.params.id,
+      req.user.userId || req.user._id
+    );
+
+    return res.status(200).json({
+      error: false,
+      message: "Grille tarifaire archivée avec succès.",
+      data,
+    });
+  } catch (error) {
+    return res.status(error.status || 500).json({
+      error: true,
+      message: error.message || "Erreur lors de l'archivage des frais.",
+    });
+  }
+};
+
+module.exports = {
+  createFees,
+  getAllFees,
+  getFeesById,
+  getFeesByCycle,
+  updateFees,
+  archiveFees,
+};

@@ -1,131 +1,170 @@
-const Section = require("../models/section");
+
 const asyncHandler = require("express-async-handler");
-const Cycle = require('../models/cycle')
+const sectionService = require("../services/sectionService");
 
-// CREATE SECTION
+// Gestion centralisée des erreurs
+const handleError = (res, error) => {
+  return res.status(error.statusCode || 500).json({
+    error: true,
+    message:
+      error.statusCode
+        ? error.message
+        : "Une erreur interne est survenue.",
+  });
+};
+
+// 1. CRÉER UNE SECTION
 const createSection = asyncHandler(async (req, res) => {
-  if (req.user.role !== "admin") {
-    return res.status(403).json({
-      success: false,
-      message: "Vous n'êtes pas autorisé",
-    });
-  }
-
   try {
-    const { name, cycleId } = req.body;
-
-    if (!name || !cycleId) {
-      return res.status(400).json({
-        success: false,
-        message: "Tous les champs sont obligatoires",
-      });
-    }
-
-    // ✅ Première lettre en majuscule
-    const cleanName =
-      name.trim().charAt(0).toUpperCase() +
-      name.trim().slice(1).toLowerCase();
-
-    const cycle = await Cycle.findById(cycleId);
-
-    if (!cycle) {
-      return res.status(404).json({
-        success: false,
-        message: "Cycle introuvable",
-      });
-    }
-
-    const existingSection = await Section.findOne({
+    const section = await sectionService.createSection({
+      name: req.body.name,
+      cycleId: req.body.cycleId,
       schoolId: req.user.schoolId,
-      cycleId,
-      name: {
-        $regex: new RegExp(`^${cleanName}$`, "i"),
-      },
-    });
-
-    if (existingSection) {
-      return res.status(409).json({
-        success: false,
-        message: "Cette section existe déjà",
-      });
-    }
-
-    const section = await Section.create({
-      name: cleanName,
-      schoolId: req.user.schoolId,
-      cycleId,
+      userId: req.user.id,
     });
 
     return res.status(201).json({
-      success: true,
-      message: "Section créée avec succès",
+      error: false,
+      message: "Section créée avec succès.",
       data: section,
     });
-
-  } catch (e) {
-    res.status(400).json({
-      error: true,
-      message: e.message,
-    });
+  } catch (error) {
+    return handleError(res, error);
   }
 });
-// GET SECTIONS PAR CYCLE
-const getAllSectionCyle = asyncHandler(async (req, res) => {
-  try {
-    const sections = await Section.find({
-      cycleId: req.params.id,
-      schoolId: req.user.schoolId,
-    }).sort({ name: 1 });
 
-    res.status(200).json({
-      error: false,
-      sections,
-    });
-  } catch (e) {
-    res.status(400).json({
-      error: true,
-      message: e.message,
-    });
-  }
-});
+// 2. CONSULTER TOUTES LES SECTIONS
 const getAllSection = asyncHandler(async (req, res) => {
   try {
-    const sections = await Section.find({ schoolId: req.user.schoolId })
-      .sort({ name: 1 })
-      .populate({
-        path: "cycleId",
-        select: "name",
-      });
+    const includeInactive = req.query.includeInactive === "true";
 
-    res.status(200).json({
+    const sections = await sectionService.getAllSections(
+      req.user.schoolId,
+      {
+        includeInactive,
+        cycleId: req.query.cycleId || null,
+      }
+    );
+
+    return res.status(200).json({
       error: false,
-      sections,
+      count: sections.length,
+      data: sections,
     });
-  } catch (e) {
-    res.status(400).json({
-      error: true,
-      message: e.message,
-    });
+  } catch (error) {
+    return handleError(res, error);
   }
 });
 
-// GET ONE SECTION
+// 3. CONSULTER LES SECTIONS D'UN CYCLE
+const getAllSectionCyle = asyncHandler(async (req, res) => {
+  try {
+    const sections = await sectionService.getAllSections(
+      req.user.schoolId,
+      {
+        cycleId: req.params.id,
+      }
+    );
+
+    return res.status(200).json({
+      error: false,
+      count: sections.length,
+      data: sections,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+// 4. CONSULTER UNE SECTION
 const getSection = asyncHandler(async (req, res) => {
   try {
-    const section = await Section.findOne({
-      _id: req.params.id,
+    const section = await sectionService.getSectionById(
+      req.params.id,
+      req.user.schoolId
+    );
+
+    return res.status(200).json({
+      error: false,
+      data: section,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+// 5. MODIFIER UNE SECTION
+const updateSection = asyncHandler(async (req, res) => {
+  try {
+    const section = await sectionService.updateSection({
+      sectionId: req.params.id,
+      schoolId: req.user.schoolId,
+      name: req.body.name,
+      userId: req.user.id,
+    });
+
+    return res.status(200).json({
+      error: false,
+      message: "Section modifiée avec succès.",
+      data: section,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+// 6. DÉSACTIVER UNE SECTION
+const disableSection = asyncHandler(async (req, res) => {
+  try {
+    const section = await sectionService.disableSection({
+      sectionId: req.params.id,
+      schoolId: req.user.schoolId,
+      userId: req.user.id,
+    });
+
+    return res.status(200).json({
+      error: false,
+      message: "Section désactivée avec succès.",
+      data: section,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+// 7. RÉACTIVER UNE SECTION
+const enableSection = asyncHandler(async (req, res) => {
+  try {
+    const section = await sectionService.enableSection({
+      sectionId: req.params.id,
+      schoolId: req.user.schoolId,
+      userId: req.user.id,
+    });
+
+    return res.status(200).json({
+      error: false,
+      message: "Section réactivée avec succès.",
+      data: section,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+// 8. SUPPRIMER UNE SECTION
+const deleteSection = asyncHandler(async (req, res) => {
+  try {
+    await sectionService.deleteSection({
+      sectionId: req.params.id,
       schoolId: req.user.schoolId,
     });
 
-    res.status(200).json({
+    return res.status(200).json({
       error: false,
-      section,
+      message: "Section supprimée avec succès.",
     });
-  } catch (e) {
-    res.status(400).json({
-      error: true,
-      message: e.message,
-    });
+  } catch (error) {
+    return handleError(res, error);
   }
 });
 
@@ -134,4 +173,8 @@ module.exports = {
   getAllSection,
   getAllSectionCyle,
   getSection,
+  updateSection,
+  disableSection,
+  enableSection,
+  deleteSection,
 };

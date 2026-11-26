@@ -1,12 +1,32 @@
-const express = require('express')
-const { auth } = require('../middleware/authMiddleware')
-const { addClassroom, getAllClassrooms } = require('../controllers/classroom')
-const router = new express.Router()
 
+const express = require("express");
 
+const {
+  auth,
+  authorize,
+} = require("../middleware/authMiddleware");
 
-router.post('/add', auth, addClassroom)
+const {
+  addClassroom,
+  getAllClassrooms,
+  getClassroom,
+  updateClassroom,
+  disableClassroom,
+  enableClassroom,
+} = require("../controllers/classroom");
 
-router.get('/all', auth, getAllClassrooms )
+const router = express.Router();
 
-module.exports = router
+router.use(auth);
+
+// Consultations
+router.get("/all", getAllClassrooms);
+router.get("/:id", getClassroom);
+
+// Gestion réservée à ADMIN
+router.post("/add", authorize("ADMIN"), addClassroom);
+router.patch("/:id", authorize("ADMIN"), updateClassroom);
+router.patch("/:id/disable", authorize("ADMIN"), disableClassroom);
+router.patch("/:id/enable", authorize("ADMIN"), enableClassroom);
+
+module.exports = router;

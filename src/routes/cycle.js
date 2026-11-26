@@ -1,15 +1,38 @@
-const express = require('express')
-const { auth, authorize } = require('../middleware/authMiddleware')
-const { getAllCycle, getCycle, addCycle, deleteCycle } = require('../controllers/cycle')
-const router = new express.Router()
 
+const express = require("express");
 
-router.post('/add', auth, addCycle)
+const {
+  auth,
+  authorize,
+} = require("../middleware/authMiddleware");
 
-router.get('/all', auth, getAllCycle)
+const {
+  getAllCycle,
+  getCycle,
+  addCycle,
+  updateCycle,
+  disableCycle,
+  enableCycle,
+  deleteCycle,
+} = require("../controllers/cycle");
 
-router.get('/:id', auth, getCycle)
+const router = express.Router();
 
-router.delete('/:id', auth, deleteCycle)
+// Création : ADMIN uniquement
+router.post("/add", auth, authorize("ADMIN"), addCycle);
 
-module.exports = router
+// Consultation : utilisateurs authentifiés
+router.get("/all", auth, getAllCycle);
+router.get("/:id", auth, getCycle);
+
+// Modification : ADMIN uniquement
+router.patch("/:id", auth, authorize("ADMIN"), updateCycle);
+
+// Désactivation et réactivation : ADMIN uniquement
+router.patch("/:id/disable", auth, authorize("ADMIN"), disableCycle);
+router.patch("/:id/enable", auth, authorize("ADMIN"), enableCycle);
+
+// Suppression : ADMIN uniquement
+router.delete("/:id", auth, authorize("ADMIN"), deleteCycle);
+
+module.exports = router;

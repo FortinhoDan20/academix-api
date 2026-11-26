@@ -1,68 +1,143 @@
-const Classroom = require("../models/classroom");
+
 const asyncHandler = require("express-async-handler");
 
+const {
+  createClassroom,
+  getAllClassrooms: getAllClassroomsService,
+  getClassroomById,
+  updateClassroom: updateClassroomService,
+  disableClassroom: disableClassroomService,
+  enableClassroom: enableClassroomService,
+} = require("../services/classroomService");
+
+// Gestion centralisée des erreurs
+const handleError = (res, error) => {
+  return res.status(error.statusCode || 500).json({
+    error: true,
+    message: error.message || "Une erreur interne est survenue.",
+  });
+};
+
+// Créer une salle
 const addClassroom = asyncHandler(async (req, res) => {
-  if (req.user.role !== "admin") {
-    return res.status(403).json({
-      success: false,
-      message: "Vous n'êtes pas autorisé",
-    });
-  }
-
   try {
-    const { name, sectionId, cycleId, optionId, nombrePlace  } = req.body;
-    console.log(req.body);
-
-    const classroom = new Classroom({
-      name,
+    const classroom = await createClassroom({
       schoolId: req.user.schoolId,
-      cycleId,
-      sectionId,
-      optionId,
-      nombrePlace
+      name: req.body.name,
+      capacity: req.body.capacity,
+      userId: req.user.id,
     });
 
-    await classroom.save();
-
-    res.status(201).json({
+    return res.status(201).json({
       error: false,
-      message: `${name} a été enregistré avec succès !`,
+      message: "Salle créée avec succès.",
       data: classroom,
     });
-  } catch (e) {
-    res.status(400).json({
-      error: true,
-      message: e.message,
-    });
+  } catch (error) {
+    return handleError(res, error);
   }
 });
 
+// Consulter toutes les salles
 const getAllClassrooms = asyncHandler(async (req, res) => {
   try {
-    const classroom = await Classroom.find({ schoolId: req.user.schoolId }).sort({ name: 1 })
-      .populate({
-        path: "cycleId",
-        select: "name",
-      })
-      .populate({
-        path: "sectionId",
-        select: "name",
-      })
-      .populate({
-        path: "optionId",
-        select: "name",
-      });
+    const classrooms = await getAllClassroomsService({
+      schoolId: req.user.schoolId,
+      includeInactive: req.query.includeInactive === "true" &&
+        req.user.roleCode === "ADMIN",
+    });
 
-    res.status(200).json({
+    return res.status(200).json({
       error: false,
-      data: classroom,
+      count: classrooms.length,
+      data: classrooms,
     });
-  } catch (e) {
-    res.status(403).json({
-      error: true,
-      message: e.message,
-    });
+  } catch (error) {
+    return handleError(res, error);
   }
 });
 
-module.exports = { addClassroom, getAllClassrooms };
+// Consulter une salle par son identifiant
+const getClassroom = asyncHandler(async (req, res) => {
+  try {
+    const classroom = await getClassroomById({
+      classroomId: req.params.id,
+      schoolId: req.user.schoolId,
+    });
+
+    return res.status(200).json({
+      error: false,
+      data: classroom,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+// Modifier une salle
+const updateClassroom = asyncHandler(async (req, res) => {
+  try {
+    const classroom = await updateClassroomService({
+      classroomId: req.params.id,
+      schoolId: req.user.schoolId,
+      name: req.body.name,
+      capacity: req.body.capacity,
+      userId: req.user.id,
+    });
+
+    return res.status(200).json({
+      error: false,
+      message: "Salle modifiée avec succès.",
+      data: classroom,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+// Désactiver une salle
+const disableClassroom = asyncHandler(async (req, res) => {
+  try {
+    const classroom = await disableClassroomService({
+      classroomId: req.params.id,
+      schoolId: req.user.schoolId,
+      userId: req.user.id,
+    });
+
+    return res.status(200).json({
+      error: false,
+      message: "Salle désactivée avec succès.",
+      data: classroom,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+// Réactiver une salle
+const enableClassroom = asyncHandler(async (req, res) => {
+  try {
+    const classroom = await enableClassroomService({
+      classroomId: req.params.id,
+      schoolId: req.user.schoolId,
+      userId: req.user.id,
+    });
+
+    return res.status(200).json({
+      error: false,
+      message: "Salle réactivée avec succès.",
+      data: classroom,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+module.exports = {
+  addClassroom,
+  getAllClassrooms,
+  getClassroom,
+  updateClassroom,
+  disableClassroom,
+  enableClassroom,
+};

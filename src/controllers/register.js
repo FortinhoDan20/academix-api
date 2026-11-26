@@ -1,204 +1,442 @@
-const Register = require("../models/register");
-const Fees = require("../models/fees");
-const Student = require("../models/student");
-const Year = require("../models/anneeScolaire");
-const asyncHandler = require("express-async-handler");
-const AuditLogger = require("../models/auditLog");
 
-const registerStudent = asyncHandler(async (req, res) => {
+const registerService = require("../services/registerService");
+
+// =====================================================
+// HELPER : RÉCUPÉRER LE SCHOOL ID
+// =====================================================
+const getSchoolId = (req) => {
+  return req.user?.schoolId;
+};
+
+const getUserId = (req) => {
+  return req.user?._id || req.user?.id;
+};
+
+// =====================================================
+// CREATE REGISTRATION
+// =====================================================
+const createRegistration = async (req, res) => {
   try {
-    const { yearId, cycleId, classroomId, sectionId, optionId } = req.body;
+    const { studentId, yearId, classGroupId } = req.body;
+    const schoolId = getSchoolId(req);
 
-    // ================= VALIDATION =================
-
-    if (!yearId || !cycleId || !classroomId) {
-      throw new Error("Veuillez compléter tous les champs obligatoires.");
-    }
-
-    const registerExist = await Register.findOne({ studentId: req.params.id });
-
-    if (!registerExist) {
-      return res.status(404).json({
-        message: "l'inscription est introuvable",
+    if (!schoolId) {
+      return res.status(403).json({
+        message: "Accès refusé : établissement non identifié.",
       });
     }
 
-    // ================= FRAIS =================
-
-    const fees = await Fees.findOne({
-      schoolId: req.user.schoolId,
-      cycleId,
-      feeType: "inscription",
-      status: "ONGOING",
-    });
-
-    if (!fees) {
-      throw new Error("Aucun frais scolaire configuré pour ce cycle.");
+    if (!studentId || !yearId || !classGroupId) {
+      return res.status(400).json({
+        message: "studentId, yearId et classGroupId sont obligatoires.",
+      });
     }
 
-    await Register.findByIdAndUpdate(
-      req.params.id,
-      { status: COMPLETED, yearStatus: FINISHED },
-      {
-        returnDocument: "after",
-        runValidators: true,
-      },
-    );
-
-    const register = await Register.create({
-      schoolId: req.user.schoolId,
-      studentId: req.params.id,
+    const registration = await registerService.createRegistration({
+      schoolId,
+      studentId,
       yearId,
-      cycleId,
-      sectionId: sectionId || null,
-      optionId: optionId || null,
-      classroomId,
-
-      registrationFeePaid: false,
-      fraisInscription: fees.amount,
-      tuitionStatus: "Unpaid",
-
-      fraisTotal: fees.total,
-      montantPaye: 0,
-      reste: fees.total,
+      classGroupId,
     });
-  } catch (e) {}
-});
 
-const getAllRegister = asyncHandler(async (req, res) => {
+    return res.status(201).json({
+      message: "Inscription créée avec succès.",
+      data: registration,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      message: error.message || "Erreur lors de la création de l'inscription.",
+    });
+  }
+};
+
+// =====================================================
+// GET ALL REGISTRATIONS
+// =====================================================
+const getAllRegistrations = async (req, res) => {
   try {
-    const priority = {
-      AUCUN_PAIEMENT: 1,
-      PAIEMENT_ENCOURS: 2,
-      SOLDÉ: 3,
-    };
+    const schoolId = getSchoolId(req);
 
-    const currentYear = await Year.findOne({
-      current: true,
-    });
-
-    if (!currentYear) {
-      return res.status(404).json({
-        message: "Aucune année scolaire en cours.",
+    if (!schoolId) {
+      return res.status(403).json({
+        message: "Accès refusé : établissement non identifié.",
       });
     }
 
-    const registers = await Register.find({
-      schoolId: req.user.schoolId,
-      yearId: currentYear._id,
-      registrationFeePaid: true,
-    })
-      .populate("studentId", "matricule nom postnom prenom sexe")
-      .populate("yearId", "year")
-      .populate("cycleId", "name")
-      .populate("sectionId", "name")
-      .populate("optionId", "name")
-      .populate("classroomId", "name");
+    const {
+      yearId,
+      classGroupId,
+      studentId,
+      registerStatus,
+      paidStatus,
+      page,
+      limit,
+      search,
+    } = req.query;
 
-    registers.sort((a, b) => {
-      return priority[a.paidStatus] - priority[b.paidStatus];
+    const result = await registerService.getAllRegistrations({
+      schoolId,
+      yearId,
+      classGroupId,
+      studentId,
+      registerStatus,
+      paidStatus,
+      page,
+      limit,
+      search,
     });
 
-    const effectif = registers.length;
-
-    const garcons = registers.filter(
-      (item) => item.studentId?.sexe === "M",
-    ).length;
-
-    const filles = registers.filter(
-      (item) => item.studentId?.sexe === "F",
-    ).length;
-
-    res.status(200).json({
-      error: false,
-      effectif,
-      garcons,
-      filles,
-      data: registers,
+    return res.status(200).json({
+      message: "Liste des inscriptions récupérée avec succès.",
+      data: result.data,
+      pagination: result.pagination,
     });
-  } catch (e) {
-    res.status(500).json({
-      error: true,
-      message: e.message,
+  } catch (error) {
+    return res.status(400).json({
+      message: error.message || "Erreur lors de la récupération des inscriptions.",
     });
   }
-});
+};
 
-const allRegisterNoFeePaid = asyncHandler(async (req, res) => {
+// =====================================================
+// GET REGISTRATION BY ID
+// =====================================================
+const getRegistrationById = async (req, res) => {
   try {
-    const currentYear = await Year.findOne({
-      current: true,
-    });
+    const schoolId = getSchoolId(req);
+    const { registrationId } = req.params;
 
-    if (!currentYear) {
-      return res.status(404).json({
-        message: "Aucune année scolaire en cours.",
+    if (!schoolId) {
+      return res.status(403).json({
+        message: "Accès refusé : établissement non identifié.",
       });
     }
 
-    const registers = await Register.find({
-      schoolId: req.user.schoolId,
-      yearId: currentYear._id,
-      registrationFeePaid: false,
-    })
-      .populate("studentId", "matricule nom postnom prenom sexe")
-      .populate("yearId", "year")
-      .populate("cycleId", "name")
-      .populate("sectionId", "name")
-      .populate("optionId", "name")
-      .populate("classroomId", "name");
-
-    res.status(200).json({
-      error: false,
-      data: registers,
-    });
-  } catch (e) {
-    res.status(500).json({
-      error: true,
-      message: e.message,
-    });
-  }
-});
-
-const detailsRegister = asyncHandler(async (req, res) => {
-  try {
-    const resgister = await Register.findById(req.params.id)
-      .populate({
-        path: "studentId",
-        select: "matricule nom postnom prenom sexe",
-      })
-      .populate({
-        path: "yearId",
-        select: "year",
-      })
-      .populate({
-        path: "cycleId",
-        select: "name",
-      })
-      .populate({
-        path: "sectionId",
-        select: "name",
-      })
-      .populate({
-        path: "optionId",
-        select: "name",
-      })
-      .populate({
-        path: "classroomId",
-        select: "name",
+    if (!registrationId) {
+      return res.status(400).json({
+        message: "registrationId est obligatoire.",
       });
+    }
 
-    res.status(200).json({
-      error: false,
-      data: resgisterList,
+    const registration = await registerService.getRegistrationById({
+      schoolId,
+      registrationId,
     });
-  } catch (e) {
-    res.status(500).json({ message: e.message });
-  }
-});
 
+    return res.status(200).json({
+      message: "Inscription récupérée avec succès.",
+      data: registration,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      message: error.message || "Erreur lors de la récupération de l'inscription.",
+    });
+  }
+};
+
+// =====================================================
+// UPDATE REGISTRATION
+// =====================================================
+const updateRegistration = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { registrationId } = req.params;
+    const { classGroupId } = req.body;
+
+    if (!schoolId) {
+      return res.status(403).json({
+        message: "Accès refusé : établissement non identifié.",
+      });
+    }
+
+    if (!registrationId) {
+      return res.status(400).json({
+        message: "registrationId est obligatoire.",
+      });
+    }
+
+    const registration = await registerService.updateRegistration({
+      schoolId,
+      registrationId,
+      classGroupId,
+    });
+
+    return res.status(200).json({
+      message: "Inscription mise à jour avec succès.",
+      data: registration,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      message: error.message || "Erreur lors de la mise à jour de l'inscription.",
+    });
+  }
+};
+
+// =====================================================
+// SUSPEND REGISTRATION
+// =====================================================
+const suspendRegistration = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { registrationId } = req.params;
+    const { reason } = req.body;
+
+    if (!schoolId) {
+      return res.status(403).json({
+        message: "Accès refusé : établissement non identifié.",
+      });
+    }
+
+    if (!registrationId || !reason) {
+      return res.status(400).json({
+        message: "registrationId et reason sont obligatoires.",
+      });
+    }
+
+    const registration = await registerService.suspendRegistration({
+      schoolId,
+      registrationId,
+      reason,
+    });
+
+    return res.status(200).json({
+      message: "Inscription suspendue avec succès.",
+      data: registration,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      message: error.message || "Erreur lors de la suspension de l'inscription.",
+    });
+  }
+};
+
+// =====================================================
+// REACTIVATE REGISTRATION
+// =====================================================
+const reactivateRegistration = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { registrationId } = req.params;
+
+    if (!schoolId) {
+      return res.status(403).json({
+        message: "Accès refusé : établissement non identifié.",
+      });
+    }
+
+    if (!registrationId) {
+      return res.status(400).json({
+        message: "registrationId est obligatoire.",
+      });
+    }
+
+    const registration = await registerService.reactivateRegistration({
+      schoolId,
+      registrationId,
+    });
+
+    return res.status(200).json({
+      message: "Inscription réactivée avec succès.",
+      data: registration,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      message: error.message || "Erreur lors de la réactivation de l'inscription.",
+    });
+  }
+};
+
+// =====================================================
+// CANCEL REGISTRATION
+// =====================================================
+const cancelRegistration = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { registrationId } = req.params;
+    const { reason } = req.body;
+
+    if (!schoolId) {
+      return res.status(403).json({
+        message: "Accès refusé : établissement non identifié.",
+      });
+    }
+
+    if (!registrationId || !reason) {
+      return res.status(400).json({
+        message: "registrationId et reason sont obligatoires.",
+      });
+    }
+
+    const registration = await registerService.cancelRegistration({
+      schoolId,
+      registrationId,
+      reason,
+    });
+
+    return res.status(200).json({
+      message: "Inscription annulée avec succès.",
+      data: registration,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      message: error.message || "Erreur lors de l'annulation de l'inscription.",
+    });
+  }
+};
+
+// =====================================================
+// COMPLETE REGISTRATION
+// =====================================================
+const completeRegistration = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { registrationId } = req.params;
+
+    if (!schoolId) {
+      return res.status(403).json({
+        message: "Accès refusé : établissement non identifié.",
+      });
+    }
+
+    if (!registrationId) {
+      return res.status(400).json({
+        message: "registrationId est obligatoire.",
+      });
+    }
+
+    const registration = await registerService.completeRegistration({
+      schoolId,
+      registrationId,
+    });
+
+    return res.status(200).json({
+      message: "Inscription clôturée avec succès.",
+      data: registration,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      message: error.message || "Erreur lors de la clôture de l'inscription.",
+    });
+  }
+};
+
+// =====================================================
+// GET REGISTRATIONS BY STUDENT
+// =====================================================
+const getRegistrationsByStudent = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { studentId } = req.params;
+
+    if (!schoolId) {
+      return res.status(403).json({
+        message: "Accès refusé : établissement non identifié.",
+      });
+    }
+
+    if (!studentId) {
+      return res.status(400).json({
+        message: "studentId est obligatoire.",
+      });
+    }
+
+    const registrations = await registerService.getRegistrationsByStudent({
+      schoolId,
+      studentId,
+    });
+
+    return res.status(200).json({
+      message: "Historique des inscriptions récupéré avec succès.",
+      data: registrations,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      message: error.message || "Erreur lors de la récupération de l'historique.",
+    });
+  }
+};
+
+// =====================================================
+// GET REGISTRATIONS BY CLASS GROUP
+// =====================================================
+const getRegistrationsByClassGroup = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { classGroupId } = req.params;
+    const { registerStatus } = req.query;
+
+    if (!schoolId) {
+      return res.status(403).json({
+        message: "Accès refusé : établissement non identifié.",
+      });
+    }
+
+    if (!classGroupId) {
+      return res.status(400).json({
+        message: "classGroupId est obligatoire.",
+      });
+    }
+
+    const registrations = await registerService.getRegistrationsByClassGroup({
+      schoolId,
+      classGroupId,
+      registerStatus,
+    });
+
+    return res.status(200).json({
+      message: "Inscriptions du groupe récupérées avec succès.",
+      data: registrations,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      message: error.message || "Erreur lors de la récupération des inscriptions du groupe.",
+    });
+  }
+};
+
+// =====================================================
+// GET REGISTRATION STATISTICS
+// =====================================================
+const getRegistrationStats = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { yearId } = req.query;
+
+    if (!schoolId) {
+      return res.status(403).json({
+        message: "Accès refusé : établissement non identifié.",
+      });
+    }
+
+    const stats = await registerService.getRegistrationStats({
+      schoolId,
+      yearId,
+    });
+
+    return res.status(200).json({
+      message: "Statistiques des inscriptions récupérées avec succès.",
+      data: stats,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      message: error.message || "Erreur lors du calcul des statistiques.",
+    });
+  }
+};
+
+// =====================================================
+// EXPORT CONTROLLER
+// =====================================================
 module.exports = {
-  getAllRegister,
-  allRegisterNoFeePaid,
-  detailsRegister,
+  createRegistration,
+  getAllRegistrations,
+  getRegistrationById,
+  updateRegistration,
+  suspendRegistration,
+  reactivateRegistration,
+  cancelRegistration,
+  completeRegistration,
+  getRegistrationsByStudent,
+  getRegistrationsByClassGroup,
+  getRegistrationStats,
 };

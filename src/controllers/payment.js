@@ -1,5 +1,5 @@
 const Payment = require("../models/payment");
-const Year = require('../models/anneeScolaire')
+const Year = require('../models/schoolYear')
 const Fees = require("../models/fees");
 const generateReceipt = require("../utils/generateReceipt");
 const RevAcademix = require("../models/revAcademix");

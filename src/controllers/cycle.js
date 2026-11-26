@@ -1,142 +1,180 @@
-const Cycle = require("../models/cycle");
+
 const asyncHandler = require("express-async-handler");
 
-/* ================= FORMAT NAME ================= */
-const formatName = (str) => {
-  return str
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .split(" ")
-    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
+const cycleService = require("../services/cycleService");
+
+// Gestion centralisée des erreurs
+const handleError = (res, error) => {
+  return res.status(error.statusCode || 500).json({
+    error: true,
+    message: error.message || "Une erreur interne est survenue.",
+  });
 };
 
+// ==========================================
+// CREATION D'UN CYCLE
+// ==========================================
 
-
-
-/* ================= SLUG ================= */
-const generateSlug = (name) => {
-  const ignoreWords = ["de", "la", "du", "des", "et", "d"];
-
-  return name
-    .toLowerCase()
-    .split(" ")
-    .filter(word => !ignoreWords.includes(word))
-    .map(word => word.charAt(0).toUpperCase())
-    .join("");
-};
-
-/* ================= ADD CYCLE ================= */
 const addCycle = asyncHandler(async (req, res) => {
-  if (req.user.role !== "admin") {
-    return res.status(403).json({
-      error: true,
-      message: "Accès refusé",
-    });
-  }
-
   try {
-    let { name } = req.body;
-
-    if (!name) {
-      return res.status(400).json({
-        error: true,
-        message: "Nom obligatoire",
-      });
-    }
-
-    const cleanName = formatName(name);
-    const slug = generateSlug(cleanName);
-
-    const cycle = new Cycle({
-      name: cleanName,
+    const cycle = await cycleService.createCycle({
+      name: req.body.name,
+      type: req.body.type,
       schoolId: req.user.schoolId,
-      slug,
+      userId: req.user.id,
     });
-
-    await cycle.save();
 
     return res.status(201).json({
       error: false,
-      message: `${cleanName} a été enregistré avec succès !`,
+      message: "Cycle créé avec succès.",
       data: cycle,
     });
-
-  } catch (e) {
-    return res.status(500).json({
-      error: true,
-      message: e.message,
-    });
+  } catch (error) {
+    return handleError(res, error);
   }
 });
 
-/* ================= GET ALL ================= */
+// ==========================================
+// LISTE DES CYCLES
+// ==========================================
+
 const getAllCycle = asyncHandler(async (req, res) => {
   try {
-    const cycles = await Cycle.find({
-      schoolId: req.user.schoolId,
-    }).sort({ name: 1 });
+    const includeInactive = req.query.includeInactive === "true";
+    const type = req.query.type || null;
 
-    res.status(200).json({
-      error: false,
-      cycles,
-    });
-
-  } catch (e) {
-    res.status(500).json({
-      error: true,
-      message: e.message,
-    });
-  }
-});
-
-/* ================= GET ONE ================= */
-const getCycle = asyncHandler(async (req, res) => {
-  try {
-    const cycle = await Cycle.findById(req.params.id);
+    const cycles = await cycleService.getAllCycles(
+      req.user.schoolId,
+      { includeInactive, type }
+    );
 
     return res.status(200).json({
       error: false,
-      cycle,
+      count: cycles.length,
+      data: cycles,
     });
-
-  } catch (e) {
-    return res.status(500).json({
-      error: true,
-      message: e.message,
-    });
+  } catch (error) {
+    return handleError(res, error);
   }
 });
 
-/* ================= DELETE ================= */
+// ==========================================
+// CONSULTATION D'UN CYCLE
+// ==========================================
+
+const getCycle = asyncHandler(async (req, res) => {
+  try {
+    const cycle = await cycleService.getCycleById(
+      req.params.id,
+      req.user.schoolId
+    );
+
+    return res.status(200).json({
+      error: false,
+      data: cycle,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+// ==========================================
+// MODIFICATION D'UN CYCLE
+// ==========================================
+
+const updateCycle = asyncHandler(async (req, res) => {
+  try {
+    const cycle = await cycleService.updateCycle({
+      cycleId: req.params.id,
+      schoolId: req.user.schoolId,
+      name: req.body.name,
+      userId: req.user.id,
+    });
+
+    return res.status(200).json({
+      error: false,
+      message: "Cycle modifié avec succès.",
+      data: cycle,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+// ==========================================
+// DESACTIVATION D'UN CYCLE
+// ==========================================
+
+const disableCycle = asyncHandler(async (req, res) => {
+  try {
+    const cycle = await cycleService.disableCycle({
+      cycleId: req.params.id,
+      schoolId: req.user.schoolId,
+      userId: req.user.id,
+    });
+
+    return res.status(200).json({
+      error: false,
+      message: "Cycle désactivé avec succès.",
+      data: cycle,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+// ==========================================
+// REACTIVATION D'UN CYCLE
+// ==========================================
+
+const enableCycle = asyncHandler(async (req, res) => {
+  try {
+    const cycle = await cycleService.enableCycle({
+      cycleId: req.params.id,
+      schoolId: req.user.schoolId,
+      userId: req.user.id,
+    });
+
+    return res.status(200).json({
+      error: false,
+      message: "Cycle réactivé avec succès.",
+      data: cycle,
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+});
+
+// ==========================================
+// SUPPRESSION D'UN CYCLE
+// ==========================================
+
 const deleteCycle = asyncHandler(async (req, res) => {
   try {
-    if (req.user.role !== "admin") {
-      return res.status(403).json({
-        error: true,
-        message: "Accès refusé",
-      });
-    }
+    await cycleService.deleteCycle({
+      cycleId: req.params.id,
+      schoolId: req.user.schoolId,
+    });
 
-    await Cycle.findByIdAndDelete(req.params.id);
-
-    res.status(200).json({
+    return res.status(200).json({
       error: false,
-      message: "Cycle supprimé avec succès !",
+      message: "Cycle supprimé avec succès.",
     });
-
-  } catch (e) {
-    res.status(500).json({
-      error: true,
-      message: e.message,
-    });
+  } catch (error) {
+    return handleError(res, error);
   }
 });
+
+// ==========================================
+// EXPORTS
+// ==========================================
 
 module.exports = {
   addCycle,
   getAllCycle,
   getCycle,
+  updateCycle,
+  disableCycle,
+  enableCycle,
   deleteCycle,
 };

@@ -1,22 +1,90 @@
-const express = require('express')
-const { auth } = require('../middleware/authMiddleware')
-const { getAllUsers, getUsers, getUserById, updateUser, toggleUserStatus, addUser } = require('../controllers/user')
-const router = new express.Router()
 
+const express = require("express");
 
-router.post('/add-user', auth, addUser)
+const {
+  auth,
+  authorizePermission,
+} = require("../middleware/authMiddleware");
 
-router.get('/all-users', auth, getAllUsers)
+const {
+  addUser,
+  provisionSchoolUser,
+  getAllUsers,
+  getUsers,
+  getUserById,
+  updateUser,
+  toggleUserStatus,
+} = require("../controllers/user");
 
-router.get('/school-users', auth, getUsers)
+const router = express.Router();
 
-router.get('/:id', auth, getUserById)
+// ==========================================
+// PROVISIONNEMENT DES RESPONSABLES
+// SUPER_ADMIN
+// ==========================================
 
-router.patch('/user/update/:id', auth, updateUser)
+router.post(
+  "/provision-school-user",
+  auth,
+  authorizePermission("platform.school_users.provision"),
+  provisionSchoolUser
+);
 
-router.patch('/toggle/:id', auth, toggleUserStatus)
+// ==========================================
+// CRÉATION DES UTILISATEURS SCOLAIRES
+// ADMIN
+// ==========================================
 
+router.post(
+  "/add-user",
+  auth,
+  authorizePermission("users.create"),
+  addUser
+);
 
+// ==========================================
+// CONSULTATION DES UTILISATEURS
+// ==========================================
 
+router.get(
+  "/all-users",
+  auth,
+  authorizePermission("platform.users.read"),
+  getAllUsers
+);
 
-module.exports = router
+router.get(
+  "/school-users",
+  auth,
+  authorizePermission("users.read"),
+  getUsers
+);
+
+router.get(
+  "/:id",
+  auth,
+  getUserById
+);
+
+// ==========================================
+// MODIFICATION
+// ==========================================
+
+router.patch(
+  "/user/update/:id",
+  auth,
+  authorizePermission("users.update"),
+  updateUser
+);
+
+// ==========================================
+// ACTIVATION / DÉSACTIVATION
+// ==========================================
+
+router.patch(
+  "/toggle/:id",
+  auth,
+  toggleUserStatus
+);
+
+module.exports = router;

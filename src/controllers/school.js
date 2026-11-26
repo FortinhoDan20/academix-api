@@ -1,192 +1,519 @@
-const asyncHandler = require("express-async-handler");
+
 const mongoose = require("mongoose");
+
 const School = require("../models/school");
-const User = require("../models/user");
-const bcrypt = require("bcryptjs");
 
-const createSchool = asyncHandler(async (req, res) => {
+const {
+  createSchoolWithAdmin,
+  updateSchool: updateSchoolService,
+  updateSchoolStatus: updateSchoolStatusService,
+} = require("../services/schoolService");
 
-    if (req.user.role !== "super_admin") {
-        return res.status(403).json({
-            error: true,
-            message: "Accès refusé"
-        });
-    }
+// ==========================================
+// CONFIGURATION
+// ==========================================
 
-    const session = await mongoose.startSession();
+const DEFAULT_PAGE = 1;
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 100;
 
-    // 🧠 Utils internes
-    const formatAddress = (address) => {
-        if (!address) return "";
-        return address
-            .toLowerCase()
-            .split(" ")
-            .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-            .join(" ");
-    };
+const ALLOWED_SORT_FIELDS = [
+  "createdAt",
+  "updatedAt",
+  "schoolName",
+  "city",
+];
 
-    const generateSlug = (name) => {
-        const ignoreWords = ["de", "la", "du", "des", "et"];
+// ==========================================
+// CHAMPS AUTORISÉS À LA CONSULTATION
+// ==========================================
 
-        return name
-            .toLowerCase()
-            .split(" ")
-            .filter(word => !ignoreWords.includes(word))
-            .map(word => word.charAt(0).toUpperCase())
-            .join("");
-    };
+const SCHOOL_FIELDS = [
+  "schoolName",
+  "slug",
+  "email",
+  "phone",
+  "logo",
+  "address",
+  "country",
+  "countryCode",
+  "province",
+  "city",
+  "commune",
+  "neighborhood",
+  "street",
+  "streetNumber",
+  "postalCode",
+  "latitude",
+  "longitude",
+  "exempt",
+  "isActive",
 
-    try {
+  // Traçabilité activation / désactivation
+  "activatedAt",
+  "activatedBy",
+  "disabledAt",
+  "disabledBy",
+  "disabledReason",
 
-        session.startTransaction();
+  // Traçabilité générale
+  "createdBy",
+  "updatedBy",
+  "createdAt",
+  "updatedAt",
+].join(" ");
 
-        const { SchoolName, phone, name, email, nomUtilisateur, password, address } = req.body;
+// ==========================================
+// GESTION CENTRALISÉE DES ERREURS
+// ==========================================
 
-        if (!SchoolName || !name || !nomUtilisateur || !password) {
-            throw new Error("Champs obligatoires manquants");
-        }
+const handleControllerError = (
+  res,
+  error,
+  defaultCode,
+  defaultMessage
+) => {
+  console.error(`[${defaultCode}]`, error);
 
-        // 🔍 Vérifier école existante
-        const existingSchool = await School.findOne({ SchoolName }).session(session);
-        if (existingSchool) {
-            throw new Error("École déjà existante");
-        }
+  let statusCode = Number(error.statusCode) || 500;
 
-        // 🔍 Vérifier admin existant
-        const existingUser = await User.findOne({
-            $or: [{ email }, { nomUtilisateur }]
-        }).session(session);
+  if (error.code === 11000) {
+    statusCode = 409;
 
-        if (existingUser) {
-            throw new Error("Admin déjà existant");
-        }
-
-        // 🔐 Hash password
-        const hashedPassword = await bcrypt.hash(password, 10);
-
-        // 🎯 FORMATAGE
-        const formattedAddress = formatAddress(address);
-        let slug = generateSlug(SchoolName);
-
-        // 🔥 éviter doublon slug
-        const existingSlug = await School.findOne({ slug }).session(session);
-        if (existingSlug) {
-            slug = slug + Math.floor(Math.random() * 100);
-        }
-
-        // 🏫 Création école
-        const [school] = await School.create([{
-            SchoolName,
-            phone,
-            address: formattedAddress,
-            slug
-        }], { session });
-
-        // 👨‍💼 Création admin
-        const [admin] = await User.create([{
-            schoolId: school._id,
-            name,
-            email,
-            nomUtilisateur,
-            password: hashedPassword,
-            role: "admin"
-        }], { session });
-
-        await session.commitTransaction();
-        session.endSession();
-
-        res.status(201).json({
-            error: false,
-            message: "École et admin créés avec succès",
-            data: {
-                school,
-                admin: {
-                    id: admin._id,
-                    name: admin.name,
-                    email: admin.email
-                }
-            }
-        });
-
-    } catch (error) {
-
-        await session.abortTransaction();
-        session.endSession();
-
-        res.status(400).json({
-            error: true,
-            message: error.message
-        });
-    }
-
-});
-
-const getAllSchools = asyncHandler(async(req, res) => {
-
-        if (req.user.role !== "super_admin") {
-            return res.status(403).json({
-                error: true,
-                message: "Accès refusé"
-            });
-         }
-
-
-    try {
-        
-         const schools = await School.find().sort({ createdAt: -1 });
-
-    res.status(200).json({
-        error: false,
-        data: schools
+    return res.status(statusCode).json({
+      success: false,
+      code: "DUPLICATE_RESOURCE",
+      message: "Cette information existe déjà.",
     });
-        
-    } catch (e) {
+  }
 
-        res.status(400).json({
-            error: true,
-            message: e.message
-        });
+  if (statusCode < 400 || statusCode > 599) {
+    statusCode = 500;
+  }
+
+  return res.status(statusCode).json({
+    success: false,
+    code: error.code || defaultCode,
+    message:
+      statusCode >= 500
+        ? defaultMessage
+        : error.message,
+  });
+};
+
+// ==========================================
+// VALIDATION DES IDENTIFIANTS
+// ==========================================
+
+const validateSchoolId = (id, res) => {
+  if (!mongoose.isValidObjectId(id)) {
+    res.status(400).json({
+      success: false,
+      code: "INVALID_SCHOOL_ID",
+      message: "Identifiant de l'établissement invalide.",
+    });
+
+    return false;
+  }
+
+  return true;
+};
+
+// ==========================================
+// VALIDATION DU CORPS DE LA REQUÊTE
+// ==========================================
+
+const validateRequestBody = (body, res) => {
+  if (
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body)
+  ) {
+    res.status(400).json({
+      success: false,
+      code: "INVALID_REQUEST_BODY",
+      message: "Les données envoyées sont invalides.",
+    });
+
+    return false;
+  }
+
+  return true;
+};
+
+// ==========================================
+// OUTILS DE VALIDATION DES PARAMÈTRES
+// ==========================================
+
+const parsePositiveInteger = (value, defaultValue) => {
+  if (value === undefined) {
+    return defaultValue;
+  }
+
+  if (!/^\d+$/.test(String(value))) {
+    return null;
+  }
+
+  const parsedValue = Number(value);
+
+  if (
+    !Number.isSafeInteger(parsedValue) ||
+    parsedValue < 1
+  ) {
+    return null;
+  }
+
+  return parsedValue;
+};
+
+// Protection des recherches par expression régulière
+const escapeRegex = (value) => {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+};  
+// ==========================================
+// CRÉATION D'UN ÉTABLISSEMENT
+// ==========================================
+
+const createSchool = async (req, res) => {
+  try {
+    if (!validateRequestBody(req.body, res)) return;
+
+    const result = await createSchoolWithAdmin(
+      req.body,
+      req
+    );
+
+    return res.status(201).json({
+      success: true,
+      message:
+        "Établissement et comptes initiaux créés avec succès.",
+      data: result,
+    });
+  } catch (error) {
+    return handleControllerError(
+      res,
+      error,
+      "SCHOOL_CREATION_FAILED",
+      "Erreur interne lors de la création de l'établissement."
+    );
+  }
+};
+
+// ==========================================
+// RÉCUPÉRATION DE TOUS LES ÉTABLISSEMENTS
+// AVEC PAGINATION, RECHERCHE ET FILTRES
+// ==========================================
+
+const getAllSchools = async (req, res) => {
+  try {
+    const {
+      page: pageParam,
+      limit: limitParam,
+      search,
+      isActive,
+      sortBy,
+      order,
+    } = req.query;
+
+    // Pagination
+    const page = parsePositiveInteger(
+      pageParam,
+      DEFAULT_PAGE
+    );
+
+    const requestedLimit = parsePositiveInteger(
+      limitParam,
+      DEFAULT_LIMIT
+    );
+
+    if (page === null || requestedLimit === null) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_PAGINATION",
+        message:
+          "Les paramètres page et limit doivent être des entiers positifs.",
+      });
     }
-})
 
-const getSchool = asyncHandler(async(req, res) => {
+    const limit = Math.min(requestedLimit, MAX_LIMIT);
 
-        if (req.user.role !== "super_admin") {
-            return res.status(403).json({
-                error: true,
-                message: "Accès refusé"
-            });
-        }
-
-    try {
-        const school = await School.findById(req.params.id )
-
-                if (!school) {
-            return res.status(404).json({
-                error: true,
-                message: "École introuvable"
-            });
-        }
-
-        const users = await User.find({ schoolId: req.params.id }).select("-password");
-
-        const schoolData = {
-            school,
-            users
-        }
-
-          res.status(200).json({
-            error: false,
-            message: "École récupérée avec succès",
-            data: schoolData,
-        });
-        
-    } catch (e) {
-        res.status(500).json({
-            error: true,
-            message: e.message
-        });
+    // Recherche
+    if (
+      search !== undefined &&
+      typeof search !== "string"
+    ) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_SEARCH",
+        message: "Le paramètre search est invalide.",
+      });
     }
-})
 
-module.exports = { createSchool, getAllSchools, getSchool }
+    const searchTerm = (search || "").trim();
+
+    if (searchTerm.length > 100) {
+      return res.status(400).json({
+        success: false,
+        code: "SEARCH_TOO_LONG",
+        message:
+          "La recherche ne peut pas dépasser 100 caractères.",
+      });
+    }
+
+    // Construction du filtre MongoDB
+    const filter = {};
+
+    if (searchTerm) {
+      const safeSearch = escapeRegex(searchTerm);
+
+      const searchRegex = new RegExp(
+        safeSearch,
+        "i"
+      );
+
+      filter.$or = [
+        { schoolName: searchRegex },
+        { city: searchRegex },
+        { province: searchRegex },
+        { country: searchRegex },
+      ];
+    }
+
+    // Filtrage par statut
+    if (isActive !== undefined) {
+      if (
+        isActive !== "true" &&
+        isActive !== "false"
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: "INVALID_SCHOOL_STATUS",
+          message:
+            "Le paramètre isActive doit être true ou false.",
+        });
+      }
+
+      filter.isActive = isActive === "true";
+    }
+
+    // Tri contrôlé
+    const selectedSortField =
+      sortBy || "createdAt";
+
+    if (!ALLOWED_SORT_FIELDS.includes(selectedSortField)) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_SORT_FIELD",
+        message: "Champ de tri non autorisé.",
+      });
+    }
+
+    const sortOrder = order || "desc";
+
+    if (
+      sortOrder !== "asc" &&
+      sortOrder !== "desc"
+    ) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_SORT_ORDER",
+        message: "Ordre de tri invalide.",
+      });
+    }
+
+    const sort = {
+      [selectedSortField]:
+        sortOrder === "asc" ? 1 : -1,
+    };
+
+    // Calcul de la pagination
+    const skip = (page - 1) * limit;
+
+    if (!Number.isSafeInteger(skip)) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_PAGINATION",
+        message: "Page demandée trop élevée.",
+      });
+    }
+
+    // Exécution des requêtes
+    const [schools, total] = await Promise.all([
+      School.find(filter)
+        .select(SCHOOL_FIELDS)
+        .sort(sort)
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+
+      School.countDocuments(filter),
+    ]);
+
+    const totalPages = Math.ceil(total / limit);
+
+    return res.status(200).json({
+      success: true,
+      message: "Liste des établissements récupérée.",
+      data: schools,
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPreviousPage: page > 1,
+      },
+    });
+  } catch (error) {
+    return handleControllerError(
+      res,
+      error,
+      "SCHOOLS_FETCH_FAILED",
+      "Erreur lors de la récupération des établissements."
+    );
+  }
+};
+
+// ==========================================
+// RÉCUPÉRATION D'UN ÉTABLISSEMENT
+// ==========================================
+
+const getSchool = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!validateSchoolId(id, res)) return;
+
+    const school = await School.findById(id)
+      .select(SCHOOL_FIELDS)
+      .lean();
+
+    if (!school) {
+      return res.status(404).json({
+        success: false,
+        code: "SCHOOL_NOT_FOUND",
+        message: "Établissement introuvable.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: school,
+    });
+  } catch (error) {
+    return handleControllerError(
+      res,
+      error,
+      "SCHOOL_FETCH_FAILED",
+      "Erreur lors de la récupération de l'établissement."
+    );
+  }
+};
+
+// ==========================================
+// MODIFICATION D'UN ÉTABLISSEMENT
+// ==========================================
+
+const updateSchool = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!validateSchoolId(id, res)) return;
+
+    if (!validateRequestBody(req.body, res)) return;
+
+    const result = await updateSchoolService(
+      id,
+      req.body,
+      req
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Établissement modifié avec succès.",
+      data: result,
+    });
+  } catch (error) {
+    return handleControllerError(
+      res,
+      error,
+      "SCHOOL_UPDATE_FAILED",
+      "Erreur interne lors de la modification de l'établissement."
+    );
+  }
+};
+
+// ==========================================
+// ACTIVATION D'UN ÉTABLISSEMENT
+// ==========================================
+
+const activateSchool = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!validateSchoolId(id, res)) return;
+
+    const result = await updateSchoolStatusService(
+      id,
+      true,
+      req
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Établissement activé avec succès.",
+      data: result,
+    });
+  } catch (error) {
+    return handleControllerError(
+      res,
+      error,
+      "SCHOOL_ACTIVATION_FAILED",
+      "Erreur interne lors de l'activation de l'établissement."
+    );
+  }
+};
+
+// ==========================================
+// DÉSACTIVATION D'UN ÉTABLISSEMENT
+// ==========================================
+
+const disableSchool = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!validateSchoolId(id, res)) return;
+
+    const result = await updateSchoolStatusService(
+      id,
+      false,
+      req
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Établissement désactivé avec succès.",
+      data: result,
+    });
+  } catch (error) {
+    return handleControllerError(
+      res,
+      error,
+      "SCHOOL_DEACTIVATION_FAILED",
+      "Erreur interne lors de la désactivation de l'établissement."
+    );
+  }
+};
+
+// ==========================================
+// EXPORTS
+// ==========================================
+
+module.exports = {
+  createSchool,
+  getAllSchools,
+  getSchool,
+  updateSchool,
+  activateSchool,
+  disableSchool,
+};

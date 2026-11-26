@@ -1,16 +1,37 @@
-const express = require('express')
-const { createSection, getSection, getAllSectionCyle, getAllSection } = require('../controllers/section')
-const { auth } = require('../middleware/authMiddleware')
-const router = new express.Router()
 
+const express = require("express");
 
-router.post('/add/', auth, createSection)
+const {
+  auth,
+  authorize,
+} = require("../middleware/authMiddleware");
 
-router.get('/all/', auth, getAllSection)
+const {
+  createSection,
+  getSection,
+  getAllSectionCyle,
+  getAllSection,
+  updateSection,
+  disableSection,
+  enableSection,
+  deleteSection,
+} = require("../controllers/section");
 
-router.get('/all/:id', auth, getAllSectionCyle)
+const router = express.Router();
 
-router.get('/:id', auth, getSection)
- 
+// Toutes les routes nécessitent une authentification
+router.use(auth);
 
-module.exports = router
+// CONSULTATION : utilisateurs autorisés de l'établissement
+router.get("/all", getAllSection);
+router.get("/all/:id", getAllSectionCyle);
+router.get("/:id", getSection);
+
+// GESTION : ADMIN uniquement
+router.post("/add", authorize("ADMIN"), createSection);
+router.patch("/:id", authorize("ADMIN"), updateSection);
+router.patch("/:id/disable", authorize("ADMIN"), disableSection);
+router.patch("/:id/enable", authorize("ADMIN"), enableSection);
+router.delete("/:id", authorize("ADMIN"), deleteSection);
+
+module.exports = router;

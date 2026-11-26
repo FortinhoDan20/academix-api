@@ -1,318 +1,631 @@
-const User = require("../models/user");
-const bcrypt = require("bcryptjs");
-const School = require('../models/school')
-const jwt = require('jsonwebtoken')
 const asyncHandler = require("express-async-handler");
-const LoginLog = require('../models/loginLog')
 
+const LoginLog = require("../models/loginLog");
+const User = require("../models/user");
 
-const MAX_ATTEMPTS = Number(process.env.MAX_ATTEMPTS) || 5;
-const LOCK_TIME = Number(process.env.LOCK_TIME) || 15 * 60 * 1000;
+const {
+  login,
+  refreshAccessToken,
+  validateUserAccess,
+} = require("../services/authService");
 
+const {
+  revokeSession,
+  revokeAllUserSessions,
+} = require("../services/sessionService");
 
-/* =========================================================
-   ADD USER
-========================================================= */
+const {
+  hashPassword,
+  comparePassword,
+  validatePassword,
+} = require("../services/passwordService");
 
-const addUser = asyncHandler(async (req, res) => {
+const { createAuditLog } = require("../services/auditService");
 
-  const { name, email, nomUtilisateur, role } = req.body;
+const {
+  activateAccount: activateUserAccount,
+} = require("../services/userActivationService");
+// ==========================================
+// CONFIGURATION
+// ==========================================
 
-  const schoolId = req.user.schoolId;
+const REFRESH_TOKEN_COOKIE = "academix_refresh_token";
 
+const REFRESH_TOKEN_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 
-  if (!name || !email || !nomUtilisateur) {
-    return res.status(400).json({
-      error: true,
-      message: "Tous les champs sont obligatoires",
-    });
-  }
+// ==========================================
+// REFRESH COOKIE CONFIGURATION
+// ==========================================
 
+const getRefreshCookieOptions = () => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "lax",
+  path: "/api/auth",
+  maxAge: REFRESH_TOKEN_MAX_AGE,
+});
 
-
-  const cleanEmail = email.trim().toLowerCase();
-
-  const cleanUsername = nomUtilisateur
-    .trim()
-    .toLowerCase();
-
-
-
-  const userExist = await User.findOne({
-    $or: [
-      { email: cleanEmail },
-      { nomUtilisateur: cleanUsername },
-    ],
+const clearRefreshCookie = (res) => {
+  res.clearCookie(REFRESH_TOKEN_COOKIE, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/api/auth",
   });
+};
 
-  if (userExist) {
-    return res.status(409).json({
-      error: true,
-      message: "Nom utilisateur ou email déjà utilisé",
+// ==========================================
+// AUDIT LOG - SAFE EXECUTION
+// ==========================================
+
+const writeAuditLogSafely = async (data) => {
+  try {
+    await createAuditLog(data);
+  } catch (error) {
+    // Une erreur d'audit ne doit pas transformer
+    // une opération déjà réussie en échec apparent.
+    console.error(
+      "Erreur lors de la création du journal d'audit :",
+      error.message,
+    );
+  }
+};
+
+// ==========================================
+// LOGIN
+// ==========================================
+
+const loginUser = asyncHandler(async (req, res) => {
+  try {
+    const result = await login({
+      nomUtilisateur: req.body?.nomUtilisateur,
+      password: req.body?.password,
+      req,
+    });
+
+    // Le Refresh Token est transmis uniquement
+    // dans un cookie HTTP-only.
+    res.cookie(
+      REFRESH_TOKEN_COOKIE,
+      result.refreshToken,
+      getRefreshCookieOptions(),
+    );
+
+    return res.status(200).json({
+      success: true,
+      code: "LOGIN_SUCCESS",
+      message: "Connexion réussie.",
+
+      accessToken: result.accessToken,
+
+      // Compatibilité temporaire avec l'ancien frontend.
+      token: result.accessToken,
+
+      expiresIn: result.expiresIn,
+      mustChangePassword: result.mustChangePassword,
+      user: result.user,
+    });
+  } catch (error) {
+    console.error("========== LOGIN ERROR ==========");
+    console.error("Message :", error.message);
+    console.error("Code :", error.code);
+    console.error("Stack :", error.stack);
+    console.error("=================================");
+
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || "LOGIN_ERROR",
+      message:
+        process.env.NODE_ENV === "production"
+          ? "Erreur serveur lors de la connexion."
+          : error.message,
     });
   }
+});
 
+// ==========================================
+// REFRESH TOKEN
+// ==========================================
 
+const refreshToken = asyncHandler(async (req, res) => {
+  try {
+    const currentRefreshToken = req.cookies?.[REFRESH_TOKEN_COOKIE];
 
-  let allowedRole = "secretaire";
+    const result = await refreshAccessToken({
+      refreshToken: currentRefreshToken,
+      req,
+    });
 
-  if (req.user.role === "admin") {
+    res.cookie(
+      REFRESH_TOKEN_COOKIE,
+      result.refreshToken,
+      getRefreshCookieOptions(),
+    );
 
-    if (
-      ["manager", "caissier", "secretaire"].includes(role)
-    ) {
-      allowedRole = role;
+    return res.status(200).json({
+      success: true,
+      code: "TOKEN_REFRESHED",
+      message: "Session renouvelée avec succès.",
+
+      accessToken: result.accessToken,
+      expiresIn: result.expiresIn,
+      mustChangePassword: result.mustChangePassword,
+      user: result.user,
+    });
+  } catch (error) {
+    // Ne supprimer le cookie que lorsque le token
+    // est effectivement invalide ou inutilisable.
+    const statusCode = error.statusCode || 500;
+
+    if (statusCode === 401 || statusCode === 403) {
+      clearRefreshCookie(res);
     }
+
+    return res.status(statusCode).json({
+      success: false,
+      code: error.code || "REFRESH_ERROR",
+      message: error.statusCode
+        ? error.message
+        : "Erreur serveur lors du renouvellement de la session.",
+    });
+  }
+});
+
+// ==========================================
+// LOGOUT
+// ==========================================
+
+const logoutUser = asyncHandler(async (req, res) => {
+  const sessionId = req.user?.sessionId;
+  const userId = req.user?.id;
+
+  // Supprimer le cookie même si la révocation échoue.
+  clearRefreshCookie(res);
+
+  try {
+    if (sessionId && userId) {
+      await revokeSession(sessionId, userId);
+    }
+
+    if (userId) {
+      await writeAuditLogSafely({
+        req,
+        module: "AUTH",
+        action: "LOGOUT",
+        description: "Déconnexion de l'utilisateur.",
+        resourceType: "User",
+        resourceId: userId,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      code: "LOGOUT_SUCCESS",
+      message: "Déconnexion réussie.",
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      code: "LOGOUT_ERROR",
+      message: "Une erreur est survenue lors de la révocation de la session.",
+    });
+  }
+});
+
+// ==========================================
+// CHANGE PASSWORD
+// ==========================================
+
+const changePassword = asyncHandler(async (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+
+  if (
+    typeof currentPassword !== "string" ||
+    !currentPassword ||
+    typeof newPassword !== "string" ||
+    !newPassword
+  ) {
+    return res.status(400).json({
+      success: false,
+      code: "MISSING_PASSWORD",
+      message: "Le mot de passe actuel et le nouveau mot de passe sont requis.",
+    });
   }
 
-  if (req.user.role === "super_admin") {
-    allowedRole = role || "admin";
+  // ========================================
+  // 1. CHARGER L'UTILISATEUR
+  // ========================================
+
+  const user = await User.findById(req.user.id).select("+password");
+
+  if (!user) {
+    return res.status(404).json({
+      success: false,
+      code: "USER_NOT_FOUND",
+      message: "Utilisateur introuvable.",
+    });
   }
 
+  // ========================================
+  // 2. VÉRIFIER L'ANCIEN MOT DE PASSE
+  // ========================================
 
+  const isCurrentPasswordValid = await comparePassword(
+    currentPassword,
+    user.password,
+  );
 
-  const user = await User.create({
-    schoolId,
-    name: name.trim(),
-    email: cleanEmail,
-    nomUtilisateur: cleanUsername,
-    role: allowedRole,
+  if (!isCurrentPasswordValid) {
+    return res.status(400).json({
+      success: false,
+      code: "INVALID_CURRENT_PASSWORD",
+      message: "Le mot de passe actuel est incorrect.",
+    });
+  }
+
+  // ========================================
+  // 3. VALIDER LE NOUVEAU MOT DE PASSE
+  // ========================================
+
+  const validation = validatePassword(newPassword);
+
+  if (!validation.valid) {
+    return res.status(400).json({
+      success: false,
+      code: "PASSWORD_VALIDATION_FAILED",
+      message: validation.message,
+    });
+  }
+
+  // ========================================
+  // 4. INTERDIRE LA RÉUTILISATION
+  // ========================================
+
+  const isSamePassword = await comparePassword(newPassword, user.password);
+
+  if (isSamePassword) {
+    return res.status(400).json({
+      success: false,
+      code: "PASSWORD_UNCHANGED",
+      message: "Le nouveau mot de passe doit être différent de l'ancien.",
+    });
+  }
+
+  // ========================================
+  // 5. PRÉPARER LE NOUVEAU MOT DE PASSE
+  // ========================================
+
+  const newPasswordHash = await hashPassword(newPassword);
+
+  // ========================================
+  // 6. RÉVOQUER LES ANCIENNES SESSIONS
+  // ========================================
+
+  // On révoque d'abord les sessions.
+  // Ainsi, même si la sauvegarde du mot de passe
+  // échoue ensuite, les anciennes sessions ne restent
+  // pas actives.
+
+  await revokeAllUserSessions(user._id);
+
+  // ========================================
+  // 7. ENREGISTRER LE NOUVEAU MOT DE PASSE
+  // ========================================
+
+  user.password = newPasswordHash;
+  user.mustChangePassword = false;
+  user.updatedBy = req.user.id;
+
+  await user.save();
+
+  // ========================================
+  // 8. JOURNALISER L'OPÉRATION
+  // ========================================
+
+  await writeAuditLogSafely({
+    req,
+    module: "AUTH",
+    action: "PASSWORD_CHANGE",
+    description: "Mot de passe modifié.",
+    resourceType: "User",
+    resourceId: user._id,
   });
 
+  // ========================================
+  // 9. EFFACER LE REFRESH TOKEN
+  // ========================================
 
-  res.status(201).json({
-    error: false,
-    message:
-      "Utilisateur créé avec succès et email envoyé",
+  clearRefreshCookie(res);
+
+  return res.status(200).json({
+    success: true,
+    code: "PASSWORD_CHANGED",
+    message: "Mot de passe modifié avec succès. Veuillez vous reconnecter.",
+  });
+});
+
+// ==========================================
+// CURRENT USER
+// ==========================================
+
+const getMe = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user.id);
+
+  if (!user) {
+    return res.status(404).json({
+      success: false,
+      code: "USER_NOT_FOUND",
+      message: "Utilisateur introuvable.",
+    });
+  }
+
+  // Revalider les rôles et les permissions.
+  const access = await validateUserAccess(user);
+
+  return res.status(200).json({
+    success: true,
+    code: "USER_PROFILE_RETRIEVED",
     data: {
       id: user._id,
       name: user.name,
       email: user.email,
       nomUtilisateur: user.nomUtilisateur,
-      role: user.role,
+      preferredLanguage: user.preferredLanguage || "fr",
+
+      // Rôle principal.
+      role: access.primaryRole.code.toLowerCase(),
+      roleCode: access.primaryRole.code,
+      roleId: access.primaryRole._id,
+
+      // Architecture multi-rôles.
+      roles: access.roles.map((role) => ({
+        id: role._id,
+        name: role.name,
+        code: role.code,
+        scope: role.scope,
+      })),
+
+      roleIds: access.roleIds,
+      roleCodes: access.roleCodes,
+      permissions: access.permissions,
+
+      // Contexte.
+      scope: access.scope,
+      schoolId: user.schoolId || null,
+
+      // État du compte.
+      isActive: user.isActive,
+      mustChangePassword: user.mustChangePassword,
+
+      // Responsabilités.
+      isPrimaryAdmin: user.isPrimaryAdmin,
+      isPrimaryPromoter: user.isPrimaryPromoter,
+
+      lastLogin: user.lastLogin,
     },
   });
 });
 
+// ==========================================
+// UPDATE PREFERRED LANGUAGE
+// ==========================================
 
+const updatePreferredLanguage = asyncHandler(async (req, res) => {
+  const { preferredLanguage } = req.body || {};
 
-const loginUser = asyncHandler(async (req, res) => {
-  let { nomUtilisateur, password } = req.body;
+  // Vérifier la langue demandée.
+  const supportedLanguages = ["fr", "en"];
 
-  // ================================
-  // VALIDATION
-  // ================================
-  if (!nomUtilisateur || !password) {
+  if (
+    typeof preferredLanguage !== "string" ||
+    !supportedLanguages.includes(preferredLanguage.trim().toLowerCase())
+  ) {
     return res.status(400).json({
-      error: true,
-      message: "Nom utilisateur et mot de passe requis",
+      success: false,
+      code: "INVALID_LANGUAGE",
+      message: "Langue non prise en charge. Choisissez fr ou en.",
     });
   }
 
-  nomUtilisateur = nomUtilisateur.trim().toLowerCase();
+  const user = await User.findById(req.user.id);
 
-  try {
-    // ================================
-    // FIND USER
-    // ================================
-    const user = await User.findOne({ nomUtilisateur });
-
-    const logData = {
-      ip:
-        req.headers["x-forwarded-for"] ||
-        req.socket.remoteAddress ||
-        req.ip,
-      userAgent: req.headers["user-agent"] || "Unknown",
-    };
-
-    const FAKE_HASH =
-      process.env.FAKE_HASH ||
-      "$2b$10$CwTycUXWue0Thq9StjUM0uJ8e0J6u2Jq6v2n1ytY1/6VXOvNhbbXK";
-
-    let isMatch = false;
-
-    const saveFailedLog = async (message) => {
-      await LoginLog.create({
-        userId: user?._id || null,
-        schoolId: user?.schoolId || null,
-        ...logData,
-        status: "FAILED",
-        message,
-      });
-    };
-
-    // ================================
-    // CHECK LOCK
-    // ================================
-    if (user?.lockUntil && user.lockUntil > Date.now()) {
-      const remainingTime = Math.ceil(
-        (user.lockUntil - Date.now()) / 1000
-      );
-
-      const minutes = Math.floor(remainingTime / 60);
-      const seconds = remainingTime % 60;
-
-      await saveFailedLog("Compte temporairement bloqué");
-
-      return res.status(423).json({
-        error: true,
-        message: "Compte temporairement bloqué",
-        retryAfter: remainingTime,
-        retryAfterHuman: `${minutes} min ${seconds} sec`,
-      });
-    }
-
-    // ================================
-    // PASSWORD CHECK
-    // ================================
-    if (user) {
-      isMatch = await bcrypt.compare(password, user.password);
-    } else {
-      await bcrypt.compare(password, FAKE_HASH);
-    }
-
-    // ================================
-    // LOGIN FAILED
-    // ================================
-    if (!user || !isMatch) {
-      if (user) {
-        user.loginAttempts += 1;
-
-        if (user.loginAttempts >= MAX_ATTEMPTS) {
-          user.lockUntil = Date.now() + LOCK_TIME;
-          user.loginAttempts = 0;
-        }
-
-        await user.save();
-      }
-
-      await saveFailedLog("Identifiants incorrects");
-
-      return res.status(401).json({
-        error: true,
-        message: "Identifiants incorrects",
-      });
-    }
-
-    // ================================
-    // ACCOUNT STATUS
-    // ================================
-    if (!user.isActive) {
-      await saveFailedLog("Compte utilisateur désactivé");
-
-      return res.status(403).json({
-        error: true,
-        message: "Compte désactivé",
-      });
-    }
-
-    // ================================
-    // SCHOOL CHECK
-    // ================================
-    if (user.role !== "super_admin" && user.schoolId) {
-      const school = await School.findById(user.schoolId);
-
-      if (!school) {
-        await saveFailedLog("École introuvable");
-
-        return res.status(403).json({
-          error: true,
-          message: "École introuvable",
-        });
-      }
-
-      if (!school.isActive) {
-        await saveFailedLog("École désactivée");
-
-        return res.status(403).json({
-          error: true,
-          message: "École désactivée",
-        });
-      }
-    }
-
-    // ================================
-    // RESET SECURITY
-    // ================================
-    user.loginAttempts = 0;
-    user.lockUntil = null;
-    user.lastLogin = new Date();
-    user.isAuthenticated = true;
-
-    await user.save();
-
-    // ================================
-    // LOGIN SUCCESS LOG
-    // ================================
-    await LoginLog.create({
-      userId: user._id,
-      schoolId: user.schoolId || null,
-      ...logData,
-      status: "SUCCESS",
-      message: "Connexion réussie",
-    });
-
-    // ================================
-    // JWT CHECK
-    // ================================
-    if (!process.env.JWT_SECRET) {
-      throw new Error("JWT_SECRET manquant");
-    }
-
-    // ================================
-    // GENERATE TOKEN
-    // ================================
-    const token = jwt.sign(
-      {
-        id: user._id,
-        role: user.role,
-        schoolId: user.schoolId,
-      },
-      process.env.JWT_SECRET,
-      {
-        expiresIn: process.env.JWT_EXPIRE || "1d",
-      }
-    );
-
-    // ================================
-    // RESPONSE
-    // ================================
-    return res.status(200).json({
-      error: false,
-      message: "Connexion réussie",
-      token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        nomUtilisateur: user.nomUtilisateur,
-        role: user.role,
-        schoolId: user.schoolId,
-        exempt: user.exempt,
-        isAuthenticated: user.isAuthenticated,
-        lastLogin: user.lastLogin,
-      },
-    });
-  } catch (error) {
-    console.error("LOGIN ERROR:", error);
-
-    return res.status(500).json({
-      error: true,
-      message: "Erreur serveur lors de la connexion",
+  if (!user) {
+    return res.status(404).json({
+      success: false,
+      code: "USER_NOT_FOUND",
+      message: "Utilisateur introuvable.",
     });
   }
-})
 
-const getLoginHistory = asyncHandler(async (req, res) => {
-  const logs = await LoginLog.find()
-    .populate("userId", "name nomUtilisateur role")
-    .sort({ createdAt: -1 });
+  user.preferredLanguage = preferredLanguage.trim().toLowerCase();
+  user.updatedBy = user._id;
 
-  res.json({
-    error: false,
-    data: logs,
+  await user.save();
+
+  await writeAuditLogSafely({
+    req,
+    module: "AUTH",
+    action: "LANGUAGE_CHANGE",
+    description: "Langue préférée modifiée.",
+    resourceType: "User",
+    resourceId: user._id,
+  });
+
+  return res.status(200).json({
+    success: true,
+    code: "LANGUAGE_UPDATED",
+    message: "Langue préférée mise à jour.",
+    data: {
+      preferredLanguage: user.preferredLanguage,
+    },
   });
 });
 
+// ==========================================
+// LOGIN HISTORY
+// ==========================================
 
-module.exports = { addUser, loginUser, getLoginHistory };
+const getLoginHistory = asyncHandler(async (req, res) => {
+  // ========================================
+  // 1. VALIDATION DU SCOPE
+  // ========================================
+
+  const filter = {};
+
+  if (req.user.scope === "SCHOOL") {
+    if (!req.user.schoolId) {
+      return res.status(403).json({
+        success: false,
+        code: "SCHOOL_CONTEXT_MISSING",
+        message: "Contexte de l'établissement introuvable.",
+      });
+    }
+
+    filter.schoolId = req.user.schoolId;
+  } else if (req.user.scope === "PLATFORM") {
+    // Historique des comptes plateforme uniquement.
+    filter.schoolId = null;
+  } else {
+    return res.status(403).json({
+      success: false,
+      code: "INVALID_SCOPE",
+      message: "Portée utilisateur invalide.",
+    });
+  }
+
+  // ========================================
+  // 2. VALIDATION DE LA PAGINATION
+  // ========================================
+
+  const requestedPage = Number(req.query.page);
+  const requestedLimit = Number(req.query.limit);
+
+  const page =
+    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+
+  const limit =
+    Number.isInteger(requestedLimit) && requestedLimit > 0
+      ? Math.min(requestedLimit, 100)
+      : 20;
+
+  const skip = (page - 1) * limit;
+
+  // ========================================
+  // 3. RÉCUPÉRER LES CONNEXIONS
+  // ========================================
+
+  const [logs, total] = await Promise.all([
+    LoginLog.find(filter)
+      .populate("userId", "name nomUtilisateur email")
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+
+    LoginLog.countDocuments(filter),
+  ]);
+
+  // ========================================
+  // 4. RÉPONSE
+  // ========================================
+
+  return res.status(200).json({
+    success: true,
+    code: "LOGIN_HISTORY_RETRIEVED",
+    data: logs,
+
+    pagination: {
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+      hasNextPage: page * limit < total,
+      hasPreviousPage: page > 1,
+    },
+  });
+});
+
+// ==========================================
+// ACTIVATE ACCOUNT
+// ==========================================
+
+const activateAccount = asyncHandler(async (req, res) => {
+  const { token, password, confirmPassword } = req.body || {};
+
+  try {
+    const result = await activateUserAccount({
+      token,
+      password,
+      confirmPassword,
+    });
+
+    // Journaliser l'activation sans bloquer
+    // une opération déjà réussie.
+    await writeAuditLogSafely({
+      req,
+      actorId: result.userId,
+      schoolId: result.schoolId,
+      module: "AUTH",
+      action: "ACTIVATE",
+      description: "Activation du compte utilisateur.",
+      resourceType: "USER",
+      resourceId: result.userId,
+    });
+
+    return res.status(200).json({
+      success: true,
+      code: "ACCOUNT_ACTIVATED",
+      message: result.message,
+    });
+  } catch (error) {
+    // Ces erreurs correspondent aux données fournies
+    // par l'utilisateur ou à un lien non utilisable.
+    const clientErrorMessages = [
+      "Le jeton d'activation est invalide.",
+      "Le mot de passe et sa confirmation sont obligatoires.",
+      "Les mots de passe ne correspondent pas.",
+      "Le lien est invalide, expiré ou déjà utilisé.",
+      "Ce compte ne peut pas être activé.",
+    ];
+
+    const isClientError =
+      clientErrorMessages.includes(error.message) ||
+      error.message?.startsWith("Le mot de passe doit");
+
+    if (isClientError) {
+      return res.status(400).json({
+        success: false,
+        code: "ACCOUNT_ACTIVATION_FAILED",
+        message: error.message,
+      });
+    }
+
+    // Ne jamais journaliser le jeton ou le mot de passe.
+    console.error(
+      "Erreur interne lors de l'activation du compte :",
+      error.message,
+    );
+
+    return res.status(500).json({
+      success: false,
+      code: "ACCOUNT_ACTIVATION_ERROR",
+      message:
+        "Une erreur serveur est survenue lors de l'activation du compte.",
+    });
+  }
+});
+
+// ==========================================
+// EXPORTS
+// ==========================================
+
+module.exports = {
+  loginUser,
+  refreshToken,
+  logoutUser,
+  changePassword,
+  getMe,
+  getLoginHistory,
+  activateAccount,
+  updatePreferredLanguage,
+};
