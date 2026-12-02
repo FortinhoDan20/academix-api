@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 // =====================================================
@@ -36,7 +35,7 @@ const paymentSchema = new mongoose.Schema(
   },
   {
     _id: true,
-  }
+  },
 );
 
 // =====================================================
@@ -81,7 +80,7 @@ const statusHistorySchema = new mongoose.Schema(
   },
   {
     _id: true,
-  }
+  },
 );
 
 // =====================================================
@@ -112,6 +111,16 @@ const registerSchema = new mongoose.Schema(
       ref: "SchoolYear",
       required: true,
       immutable: true,
+    },
+
+    // =====================================================
+    // SOUS-CYCLE
+    // =====================================================
+
+    subCycle: {
+      type: String,
+      enum: ["ORIENTATION", "HUMANITE", null],
+      default: null,
     },
 
     // Groupe pédagogique
@@ -193,18 +202,14 @@ const registerSchema = new mongoose.Schema(
     // Statut des frais scolaires
     paidStatus: {
       type: String,
-      enum: [
-        "AUCUN_PAIEMENT",
-        "PAIEMENT_ENCOURS",
-        "SOLDE",
-      ],
+      enum: ["AUCUN_PAIEMENT", "PAIEMENT_ENCOURS", "SOLDE"],
       default: "AUCUN_PAIEMENT",
     },
   },
   {
     timestamps: true,
     versionKey: false,
-  }
+  },
 );
 
 // =====================================================
@@ -212,21 +217,15 @@ const registerSchema = new mongoose.Schema(
 // =====================================================
 
 registerSchema.pre("validate", function () {
-  if (
-    Number.isFinite(this.tuitionFee) &&
-    this.tuitionFee >= 0
-  ) {
+  if (Number.isFinite(this.tuitionFee) && this.tuitionFee >= 0) {
     const totalPaid = this.payments.reduce(
       (total, payment) => total + payment.amount,
-      0
+      0,
     );
 
     this.montantPaye = totalPaid;
 
-    this.reste = Math.max(
-      0,
-      this.tuitionFee - totalPaid
-    );
+    this.reste = Math.max(0, this.tuitionFee - totalPaid);
 
     if (totalPaid === 0) {
       this.paidStatus = "AUCUN_PAIEMENT";
@@ -252,7 +251,7 @@ registerSchema.index(
   {
     unique: true,
     name: "unique_student_registration_per_year",
-  }
+  },
 );
 
 // Recherche par établissement, année et statut
@@ -279,7 +278,6 @@ registerSchema.index({
 // =====================================================
 
 const Register =
-  mongoose.models.Register ||
-  mongoose.model("Register", registerSchema);
+  mongoose.models.Register || mongoose.model("Register", registerSchema);
 
 module.exports = Register;

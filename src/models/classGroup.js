@@ -23,15 +23,13 @@ const classGroupSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "SchoolYear",
       required: true,
-      immutable: true,
     },
 
-    // Cycle principal : Maternelle, Primaire ou Secondaire
+    // Cycle principal
     cycleId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Cycle",
       required: true,
-      immutable: true,
     },
 
     // Sous-cycle : uniquement pour le cycle secondaire
@@ -46,7 +44,7 @@ const classGroupSchema = new mongoose.Schema(
       trim: true,
     },
 
-    // Niveau pédagogique : M1, 7e année, 1re année, etc.
+    // Niveau pédagogique
     level: {
       type: String,
       required: [true, "Le niveau pédagogique est obligatoire."],
@@ -75,7 +73,7 @@ const classGroupSchema = new mongoose.Schema(
       required: true,
     },
 
-    // Nom du groupe : M1 A, 7e A, 1re Commerciale, etc.
+    // Nom du groupe
     name: {
       type: String,
       required: [true, "Le nom du groupe pédagogique est obligatoire."],
@@ -131,23 +129,6 @@ classGroupSchema.index(
   {
     unique: true,
     name: "unique_class_group_per_school_year",
-  }
-);
-
-// Une salle ne peut être affectée qu'à un seul groupe actif
-// dans un même établissement et une même année scolaire.
-classGroupSchema.index(
-  {
-    schoolId: 1,
-    yearId: 1,
-    classroomId: 1,
-  },
-  {
-    unique: true,
-    partialFilterExpression: {
-      isActive: true,
-    },
-    name: "unique_active_classroom_per_school_year",
   }
 );
 

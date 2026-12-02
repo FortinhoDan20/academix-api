@@ -136,6 +136,7 @@ app.use((req, res) => {
 // GESTION GLOBALE DES ERREURS
 // ==========================================
 
+
 app.use((err, req, res, next) => {
   console.error("Erreur API :", err);
 
@@ -143,17 +144,72 @@ app.use((err, req, res, next) => {
     return next(err);
   }
 
-  const statusCode = err.statusCode || err.status || 500;
+  let statusCode = err.statusCode || err.status || 500;
+  let code = err.code || "INTERNAL_SERVER_ERROR";
+  let message = err.message || "Une erreur est survenue.";
+
+  // ==========================================
+  // ERREURS MULTER / UPLOAD
+  // ==========================================
+
+  switch (err.code) {
+    case "LIMIT_FILE_SIZE":
+      statusCode = 413;
+      code = "FILE_TOO_LARGE";
+      message = "Le fichier dépasse la taille maximale autorisée de 1 Mo.";
+      break;
+
+    case "LIMIT_FILE_COUNT":
+      statusCode = 400;
+      code = "LIMIT_FILE_COUNT";
+      message = "Un seul fichier est autorisé.";
+      break;
+
+    case "LIMIT_UNEXPECTED_FILE":
+      statusCode = 400;
+      code = "LIMIT_UNEXPECTED_FILE";
+      message = "Champ fichier inattendu ou nombre de fichiers incorrect.";
+      break;
+
+    case "LIMIT_FIELD_KEY":
+      statusCode = 400;
+      code = "LIMIT_FIELD_NAME";
+      message = "Le nom du champ est trop long.";
+      break;
+
+    case "LIMIT_FIELD_VALUE":
+      statusCode = 413;
+      code = "FIELD_TOO_LARGE";
+      message = "La valeur du champ est trop volumineuse.";
+      break;
+
+    case "LIMIT_PART_COUNT":
+      statusCode = 400;
+      code = "LIMIT_PART_COUNT";
+      message = "La requête contient trop d'éléments.";
+      break;
+
+    case "INVALID_FILE_TYPE":
+      statusCode = 400;
+      code = "INVALID_FILE_TYPE";
+      message = "Format de fichier non autorisé.";
+      break;
+  }
+
+  // ==========================================
+  // RÉPONSE JSON
+  // ==========================================
 
   return res.status(statusCode).json({
     success: false,
-    code: err.code || "INTERNAL_SERVER_ERROR",
+    code,
     message:
       statusCode >= 500 && NODE_ENV === "production"
         ? "Une erreur interne est survenue."
-        : err.message || "Une erreur est survenue.",
+        : message,
   });
 });
+
 
 // ==========================================
 // EXPORT

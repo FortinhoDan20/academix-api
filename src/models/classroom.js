@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const classroomSchema = new mongoose.Schema(
@@ -25,6 +24,12 @@ const classroomSchema = new mongoose.Schema(
         validator: Number.isInteger,
         message: "La capacité doit être un nombre entier.",
       },
+    },
+
+    // Disponibilité physique de la salle
+    isOccupied: {
+      type: Boolean,
+      default: false,
     },
 
     isActive: {
@@ -59,6 +64,11 @@ classroomSchema.index(
 classroomSchema.index(
   { schoolId: 1, isActive: 1 },
   { name: "school_classrooms_listing" }
+);
+
+classroomSchema.index(
+  { schoolId: 1, isOccupied: 1 },
+  { name: "school_classrooms_occupancy" }
 );
 
 const Classroom =

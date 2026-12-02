@@ -20,22 +20,18 @@ const handleError = (res, error) => {
 
 // Créer une salle
 const addClassroom = asyncHandler(async (req, res) => {
-  try {
-    const classroom = await createClassroom({
-      schoolId: req.user.schoolId,
-      name: req.body.name,
-      capacity: req.body.capacity,
-      userId: req.user.id,
-    });
+  const classroom = await createClassroom({
+    schoolId: req.user.schoolId,
+    name: req.body.name,
+    capacity: req.body.capacity,
+    userId: req.user.id,
+  });
 
-    return res.status(201).json({
-      error: false,
-      message: "Salle créée avec succès.",
-      data: classroom,
-    });
-  } catch (error) {
-    return handleError(res, error);
-  }
+  return res.status(201).json({
+    error: false,
+    message: "Salle créée avec succès.",
+    data: classroom,
+  });
 });
 
 // Consulter toutes les salles

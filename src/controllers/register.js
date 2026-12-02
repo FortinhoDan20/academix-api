@@ -15,28 +15,49 @@ const getUserId = (req) => {
 // =====================================================
 // CREATE REGISTRATION
 // =====================================================
+
+
 const createRegistration = async (req, res) => {
   try {
-    const { studentId, yearId, classGroupId } = req.body;
-    const schoolId = getSchoolId(req);
+    const {
+      studentId,
+      yearId,
+      cycleId,
+      subCycle,
+      sectionId,
+      optionId,
+      classGroupId,
+    } = req.body;
 
+    const schoolId = getSchoolId(req);
+    const userId = getUserId(req);
+
+    // Vérifier que l'établissement est identifié
     if (!schoolId) {
       return res.status(403).json({
         message: "Accès refusé : établissement non identifié.",
       });
     }
 
+    // Vérifier les champs obligatoires
     if (!studentId || !yearId || !classGroupId) {
       return res.status(400).json({
-        message: "studentId, yearId et classGroupId sont obligatoires.",
+        message:
+          "studentId, yearId et classGroupId sont obligatoires.",
       });
     }
 
+    // Création de l'inscription
     const registration = await registerService.createRegistration({
       schoolId,
       studentId,
       yearId,
+      cycleId,
+      subCycle,
+      sectionId,
+      optionId,
       classGroupId,
+      userId,
     });
 
     return res.status(201).json({
@@ -45,10 +66,14 @@ const createRegistration = async (req, res) => {
     });
   } catch (error) {
     return res.status(400).json({
-      message: error.message || "Erreur lors de la création de l'inscription.",
+      message:
+        error.message ||
+        "Erreur lors de la création de l'inscription.",
     });
   }
 };
+
+
 
 // =====================================================
 // GET ALL REGISTRATIONS

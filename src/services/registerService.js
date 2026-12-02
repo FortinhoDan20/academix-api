@@ -126,6 +126,10 @@ const createRegistration = async ({
   schoolId,
   studentId,
   yearId,
+  cycleId,
+  subCycle,
+  sectionId,
+  optionId,
   classGroupId,
   userId,
 }) => {
@@ -135,12 +139,14 @@ const createRegistration = async ({
   validateObjectId(yearId, "yearId");
   validateObjectId(classGroupId, "classGroupId");
 
+  // 1. Vérifier l'établissement
   const school = await School.findById(schoolId);
 
   if (!school) {
     throw new Error("Établissement introuvable.");
   }
 
+  // 2. Vérifier l'élève
   const student = await Student.findById(studentId);
 
   if (!student) {
@@ -148,19 +154,23 @@ const createRegistration = async ({
   }
 
   if (student.schoolId.toString() !== schoolId.toString()) {
-    throw new Error("Cet élève n'appartient pas à cet établissement.");
+    throw new Error(
+      "Cet élève n'appartient pas à cet établissement."
+    );
   }
 
   if (student.status !== "ACTIVE") {
     throw new Error("Cet élève n'est pas actif.");
   }
 
+  // 3. Vérifier l'année scolaire
   const schoolYear = await SchoolYear.findById(yearId);
 
   if (!schoolYear) {
     throw new Error("Année scolaire introuvable.");
   }
 
+  // 4. Vérifier le groupe pédagogique
   const classGroup = await ClassGroup.findById(classGroupId);
 
   if (!classGroup) {
@@ -172,13 +182,88 @@ const createRegistration = async ({
   }
 
   if (classGroup.schoolId.toString() !== schoolId.toString()) {
-    throw new Error("Ce groupe pédagogique n'appartient pas à cet établissement.");
+    throw new Error(
+      "Ce groupe pédagogique n'appartient pas à cet établissement."
+    );
   }
 
   if (classGroup.yearId.toString() !== yearId.toString()) {
-    throw new Error("Ce groupe pédagogique ne correspond pas à cette année scolaire.");
+    throw new Error(
+      "Ce groupe pédagogique ne correspond pas à cette année scolaire."
+    );
   }
 
+  // 5. Vérifier les données académiques transmises
+  const normalizeId = (value) => {
+    if (!value) return null;
+
+    return value._id
+      ? value._id.toString()
+      : value.toString();
+  };
+
+  const normalizeText = (value) => {
+    if (value === undefined || value === null || value === "") {
+      return null;
+    }
+
+    return value.toString().trim();
+  };
+
+  // Vérifier les identifiants optionnels
+  if (cycleId) {
+    validateObjectId(cycleId, "cycleId");
+  }
+
+  if (sectionId) {
+    validateObjectId(sectionId, "sectionId");
+  }
+
+  if (optionId) {
+    validateObjectId(optionId, "optionId");
+  }
+
+  // Cycle
+  if (
+    cycleId !== undefined &&
+    normalizeId(classGroup.cycleId) !== normalizeId(cycleId)
+  ) {
+    throw new Error(
+      "Le cycle sélectionné ne correspond pas au groupe pédagogique."
+    );
+  }
+
+  // Sous-cycle
+  if (
+    subCycle !== undefined &&
+    normalizeText(classGroup.subCycle) !== normalizeText(subCycle)
+  ) {
+    throw new Error(
+      "Le sous-cycle sélectionné ne correspond pas au groupe pédagogique."
+    );
+  }
+
+  // Section
+  if (
+    sectionId !== undefined &&
+    normalizeId(classGroup.sectionId) !== normalizeId(sectionId)
+  ) {
+    throw new Error(
+      "La section sélectionnée ne correspond pas au groupe pédagogique."
+    );
+  }
+
+  // Option
+  if (
+    optionId !== undefined &&
+    normalizeId(classGroup.optionId) !== normalizeId(optionId)
+  ) {
+    throw new Error(
+      "L'option sélectionnée ne correspond pas au groupe pédagogique."
+    );
+  }
+
+  // 6. Empêcher une double inscription pour la même année
   const existingRegistration = await Register.findOne({
     schoolId,
     studentId,
@@ -186,9 +271,12 @@ const createRegistration = async ({
   });
 
   if (existingRegistration) {
-    throw new Error("Cet élève possède déjà une inscription pour cette année scolaire.");
+    throw new Error(
+      "Cet élève possède déjà une inscription pour cette année scolaire."
+    );
   }
 
+  // 7. Récupérer les frais scolaires
   const fees = await Fees.findOne({
     schoolId,
     cycleId: classGroup.cycleId,
@@ -197,9 +285,12 @@ const createRegistration = async ({
   });
 
   if (!fees) {
-    throw new Error("Les frais scolaires ne sont pas configurés pour ce cycle et cette année.");
+    throw new Error(
+      "Les frais scolaires ne sont pas configurés pour ce cycle et cette année."
+    );
   }
 
+  // 8. Calculer les frais système
   let systemFee = 0;
 
   if (!school.billing?.isExempt) {
@@ -216,7 +307,9 @@ const createRegistration = async ({
     }).sort({ effectiveFrom: -1 });
 
     if (!platformFeeConfig) {
-      throw new Error("Configuration des frais système d'inscription introuvable.");
+      throw new Error(
+        "Configuration des frais système d'inscription introuvable."
+      );
     }
 
     systemFee = platformFeeConfig.amount;
@@ -224,21 +317,27 @@ const createRegistration = async ({
 
   const registerTotal = fees.registerFee + systemFee;
 
+  // 9. Créer l'inscription
   const registration = await Register.create({
     schoolId,
     studentId,
     yearId,
     classGroupId,
+
     registerDate: new Date(),
+
     registerStatus: "ACTIVE",
     yearStatus: "ONGOING",
+
     fraisInscription: registerTotal,
     registrationFeePaid: false,
+
     tuitionFee: fees.tuitionFee,
     payments: [],
     montantPaye: 0,
     reste: fees.tuitionFee,
     paidStatus: "AUCUN_PAIEMENT",
+
     statusHistory: [
       {
         previousStatus: null,
@@ -252,6 +351,8 @@ const createRegistration = async ({
 
   return registration;
 };
+
+
 
 // =====================================================
 // ADVANCED SEARCH + PAGINATION

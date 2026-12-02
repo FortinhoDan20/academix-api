@@ -52,9 +52,11 @@ const addStudent = async (schoolId, data, userId) => {
       nomMere,
       telephonePere,
       telephoneMere,
+      subCycle,
       yearId,
       cycleId,
       classGroupId,
+      admissionFiles,
     } = data;
 
     // ================= VALIDATION =================
@@ -169,6 +171,24 @@ const addStudent = async (schoolId, data, userId) => {
         404,
       );
     }
+
+    // ================= SUB-CYCLE VALIDATION =================
+
+    const isSecondary =
+      cycle.name?.toLowerCase().includes("secondaire") ||
+      cycle.name?.toLowerCase().includes("secondary");
+
+    if (isSecondary) {
+      if (!subCycle) {
+        throw createError("Veuillez sélectionner le sous-cycle.");
+      }
+
+      if (!["ORIENTATION", "HUMANITE"].includes(subCycle)) {
+        throw createError("Sous-cycle invalide.");
+      }
+    }
+
+    const validatedSubCycle = isSecondary ? subCycle : null;
 
     // ================= CLASS GROUP =================
 
@@ -306,6 +326,7 @@ const addStudent = async (schoolId, data, userId) => {
           schoolId,
           studentId: createdStudent._id,
           yearId,
+          subCycle: validatedSubCycle,
           classGroupId,
           registerDate: new Date(),
           registerStatus: "ACTIVE",
@@ -325,12 +346,35 @@ const addStudent = async (schoolId, data, userId) => {
 
     // ================= CREATE STUDENT FOLDER =================
 
+    const attestation = admissionFiles?.attestation;
+    const bulletin = admissionFiles?.bulletin;
+
     const studentFolders = await StudentFolder.create(
       [
         {
           schoolId,
           studentId: createdStudent._id,
+
+          attestation: attestation?.url
+            ? {
+                url: attestation.url,
+                publicId: attestation.public_id,
+                fileName: attestation.name,
+                uploadedAt: new Date(),
+              }
+            : {},
+
+          bulletin: bulletin?.url
+            ? {
+                url: bulletin.url,
+                publicId: bulletin.public_id,
+                fileName: bulletin.name,
+                uploadedAt: new Date(),
+              }
+            : {},
+
           createdBy: userId,
+          updatedBy: userId,
         },
       ],
       { session },
@@ -352,14 +396,14 @@ const addStudent = async (schoolId, data, userId) => {
       await session.abortTransaction();
     }
 
- if (error.code === 11000) {
-  console.error("DUPLICATE KEY ERROR:", error.keyPattern);
-  console.error("DUPLICATE KEY VALUE:", error.keyValue);
-  console.error("ERROR MESSAGE:", error.message);
-  console.error("ERROR STACK:", error.stack);
+    if (error.code === 11000) {
+      console.error("DUPLICATE KEY ERROR:", error.keyPattern);
+      console.error("DUPLICATE KEY VALUE:", error.keyValue);
+      console.error("ERROR MESSAGE:", error.message);
+      console.error("ERROR STACK:", error.stack);
 
-  throw createError("Un doublon existe déjà.", 400);
-}
+      throw createError("Un doublon existe déjà.", 400);
+    }
 
     throw error;
   } finally {

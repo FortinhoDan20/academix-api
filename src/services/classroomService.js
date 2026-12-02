@@ -163,16 +163,59 @@ const updateClassroom = async ({
 
 // Désactiver une salle
 const disableClassroom = async ({ classroomId, schoolId, userId }) => {
-  const classroom = await getClassroomById({ classroomId, schoolId });
+  validateObjectId(classroomId, "Identifiant de la salle");
+  validateObjectId(schoolId, "Identifiant de l'établissement");
 
-  if (!classroom.isActive) {
-    throw createServiceError("Cette salle est déjà désactivée.", 400);
+  const classroom = await Classroom.findOneAndUpdate(
+    {
+      _id: classroomId,
+      schoolId,
+      isActive: true,
+      isOccupied: false,
+    },
+    {
+      $set: {
+        isActive: false,
+        updatedBy: userId || null,
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    }
+  );
+
+  if (classroom) {
+    return classroom;
   }
 
-  classroom.isActive = false;
-  classroom.updatedBy = userId;
+  const existingClassroom = await Classroom.findOne({
+    _id: classroomId,
+    schoolId,
+  });
 
-  return classroom.save();
+  if (!existingClassroom) {
+    throw createServiceError("Salle introuvable.", 404);
+  }
+
+  if (!existingClassroom.isActive) {
+    throw createServiceError(
+      "Cette salle est déjà désactivée.",
+      409
+    );
+  }
+
+  if (existingClassroom.isOccupied) {
+    throw createServiceError(
+      "Impossible de désactiver une salle réservée par un groupe pédagogique.",
+      409
+    );
+  }
+
+  throw createServiceError(
+    "Impossible de désactiver cette salle.",
+    409
+  );
 };
 
 // Réactiver une salle
