@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const Register = require("../models/register");
@@ -139,11 +138,23 @@ const createRegistration = async ({
   validateObjectId(yearId, "yearId");
   validateObjectId(classGroupId, "classGroupId");
 
+  // Une seule date de référence pour toute l'opération.
+  const registrationDate = new Date();
+
+  const roundMoney = (value) =>
+    Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+
   // 1. Vérifier l'établissement
   const school = await School.findById(schoolId);
 
   if (!school) {
     throw new Error("Établissement introuvable.");
+  }
+
+  if (!school.billing) {
+    throw new Error(
+      "Les informations de facturation de l'établissement sont introuvables."
+    );
   }
 
   // 2. Vérifier l'élève
@@ -210,18 +221,9 @@ const createRegistration = async ({
     return value.toString().trim();
   };
 
-  // Vérifier les identifiants optionnels
-  if (cycleId) {
-    validateObjectId(cycleId, "cycleId");
-  }
-
-  if (sectionId) {
-    validateObjectId(sectionId, "sectionId");
-  }
-
-  if (optionId) {
-    validateObjectId(optionId, "optionId");
-  }
+  if (cycleId) validateObjectId(cycleId, "cycleId");
+  if (sectionId) validateObjectId(sectionId, "sectionId");
+  if (optionId) validateObjectId(optionId, "optionId");
 
   // Cycle
   if (
@@ -290,52 +292,143 @@ const createRegistration = async ({
     );
   }
 
-  // 8. Calculer les frais système
-  let systemFee = 0;
+  const baseAmount = Number(fees.registerFee);
+  const tuitionFee = Number(fees.tuitionFee);
 
-  if (!school.billing?.isExempt) {
-    const now = new Date();
+  if (!Number.isFinite(baseAmount) || baseAmount < 0) {
+    throw new Error("Le montant des frais d'inscription est invalide.");
+  }
 
+  if (!Number.isFinite(tuitionFee) || tuitionFee < 0) {
+    throw new Error("Le montant des frais de scolarité est invalide.");
+  }
+    // 8. Construire le snapshot de la contribution Academix
+  const billing = school.billing;
+
+  let contributionApplied = false;
+  let contributionConfigId = null;
+  let contributionAmount = 0;
+  let platformAmount = 0;
+  let schoolAmount = 0;
+  let currency = "USD";
+
+  // Première année exonérée ou exonération maintenue manuellement.
+  if (billing.isExempt === true) {
+    if (billing.billingStatus !== "EXEMPT") {
+      throw new Error(
+        "Incohérence : l'établissement est exonéré mais son statut de facturation n'est pas EXEMPT."
+      );
+    }
+  } else {
+    // La facturation doit avoir été activée manuellement.
+    if (billing.billingStatus !== "ACTIVE") {
+      throw new Error(
+        "La facturation de cet établissement n'est pas active. Aucune contribution ne peut être appliquée."
+      );
+    }
+
+    // Si une date de début est renseignée, elle doit être atteinte.
+    if (
+      billing.billingStartDate &&
+      new Date(billing.billingStartDate) > registrationDate
+    ) {
+      throw new Error(
+        "La date de début de facturation de cet établissement n'est pas encore atteinte."
+      );
+    }
+
+    // Rechercher la configuration applicable à la date de l'inscription.
     const platformFeeConfig = await PlatformFeeConfig.findOne({
       type: "REGISTRATION",
       isActive: true,
-      effectiveFrom: { $lte: now },
+      effectiveFrom: { $lte: registrationDate },
       $or: [
         { effectiveTo: null },
-        { effectiveTo: { $gte: now } },
+        { effectiveTo: { $gte: registrationDate } },
       ],
     }).sort({ effectiveFrom: -1 });
 
     if (!platformFeeConfig) {
       throw new Error(
-        "Configuration des frais système d'inscription introuvable."
+        "Aucune configuration active des frais de contribution Academix n'est disponible pour cette date."
       );
     }
 
-    systemFee = platformFeeConfig.amount;
+    // Vérifier les montants de configuration avant calcul.
+    if (
+      !Number.isFinite(Number(platformFeeConfig.amount)) ||
+      !Number.isFinite(Number(platformFeeConfig.distribution?.platform)) ||
+      !Number.isFinite(Number(platformFeeConfig.distribution?.school))
+    ) {
+      throw new Error(
+        "La configuration de contribution Academix contient des montants invalides."
+      );
+    }
+
+    contributionAmount = roundMoney(platformFeeConfig.amount);
+    platformAmount = roundMoney(
+      platformFeeConfig.distribution.platform
+    );
+    schoolAmount = roundMoney(
+      platformFeeConfig.distribution.school
+    );
+    currency = platformFeeConfig.currency;
+
+    if (contributionAmount <= 0) {
+      throw new Error(
+        "Le montant de la contribution Academix doit être supérieur à zéro."
+      );
+    }
+
+    if (
+      roundMoney(platformAmount + schoolAmount) !== contributionAmount
+    ) {
+      throw new Error(
+        "La répartition de la contribution Academix est incorrecte."
+      );
+    }
+
+    contributionApplied = true;
+    contributionConfigId = platformFeeConfig._id;
   }
 
-  const registerTotal = fees.registerFee + systemFee;
+  // 9. Calculer le montant total et figer les données tarifaires.
+  const totalAmount = roundMoney(
+    baseAmount + contributionAmount
+  );
 
-  // 9. Créer l'inscription
+  const registrationFeeSnapshot = {
+    baseAmount: roundMoney(baseAmount),
+    contributionApplied,
+    contributionConfigId,
+    contributionAmount,
+    platformAmount,
+    schoolAmount,
+    totalAmount,
+    currency,
+  };
+
+  // 10. Créer l'inscription avec son snapshot définitif.
   const registration = await Register.create({
     schoolId,
     studentId,
     yearId,
     classGroupId,
 
-    registerDate: new Date(),
+    registerDate: registrationDate,
 
     registerStatus: "ACTIVE",
     yearStatus: "ONGOING",
 
-    fraisInscription: registerTotal,
+    fraisInscription: totalAmount,
     registrationFeePaid: false,
 
-    tuitionFee: fees.tuitionFee,
+    registrationFeeSnapshot,
+
+    tuitionFee,
     payments: [],
     montantPaye: 0,
-    reste: fees.tuitionFee,
+    reste: tuitionFee,
     paidStatus: "AUCUN_PAIEMENT",
 
     statusHistory: [
@@ -343,7 +436,7 @@ const createRegistration = async ({
         previousStatus: null,
         newStatus: "ACTIVE",
         reason: "Création de l'inscription",
-        date: new Date(),
+        date: registrationDate,
         changedBy: userId || null,
       },
     ],
@@ -351,8 +444,6 @@ const createRegistration = async ({
 
   return registration;
 };
-
-
 
 // =====================================================
 // ADVANCED SEARCH + PAGINATION
@@ -496,7 +587,6 @@ const getAllRegistrations = async ({
     },
   };
 };
-
 // =====================================================
 // GET REGISTRATION BY ID
 // =====================================================
@@ -561,7 +651,9 @@ const updateRegistration = async ({
   ensureRegistrationIsEditable(registration);
 
   if (registration.registerStatus === "SUSPENDED") {
-    throw new Error("Une inscription suspendue doit être réactivée avant modification.");
+    throw new Error(
+      "Une inscription suspendue doit être réactivée avant modification."
+    );
   }
 
   if (classGroupId) {
@@ -578,11 +670,15 @@ const updateRegistration = async ({
     }
 
     if (classGroup.schoolId.toString() !== schoolId.toString()) {
-      throw new Error("Ce groupe pédagogique n'appartient pas à cet établissement.");
+      throw new Error(
+        "Ce groupe pédagogique n'appartient pas à cet établissement."
+      );
     }
 
     if (classGroup.yearId.toString() !== registration.yearId.toString()) {
-      throw new Error("Le groupe pédagogique ne correspond pas à l'année de l'inscription.");
+      throw new Error(
+        "Le groupe pédagogique ne correspond pas à l'année de l'inscription."
+      );
     }
 
     registration.classGroupId = classGroupId;
@@ -740,7 +836,9 @@ const completeRegistration = async ({
   addStatusHistory(registration, "COMPLETED", reason, userId);
 
   registration.registerStatus = "COMPLETED";
-  registration.yearStatus = "FINISHED";
+
+  // Ne pas modifier yearStatus ici :
+  // la clôture d'une inscription individuelle ne clôture pas l'année scolaire.
 
   await registration.save();
 
@@ -795,7 +893,11 @@ const getRegistrationsByClassGroup = async ({
   ensureSchoolId(schoolId);
   validateObjectId(classGroupId, "classGroupId");
 
-  validateStatus(registerStatus, REGISTRATION_STATUSES, "Statut d'inscription");
+  validateStatus(
+    registerStatus,
+    REGISTRATION_STATUSES,
+    "Statut d'inscription"
+  );
 
   const classGroup = await ClassGroup.findOne({
     _id: classGroupId,
@@ -823,7 +925,6 @@ const getRegistrationsByClassGroup = async ({
     .populate("yearId")
     .sort({ registerDate: -1 });
 };
-
 // =====================================================
 // GENERAL STATISTICS
 // =====================================================
@@ -893,16 +994,29 @@ const getRegistrationStats = async ({
       stats.registrationFees.unpaid++;
     }
 
-    stats.registrationFees.totalAmount += registration.fraisInscription || 0;
+    stats.registrationFees.totalAmount +=
+      Number(registration.fraisInscription) || 0;
 
     if (stats.tuition[registration.paidStatus] !== undefined) {
       stats.tuition[registration.paidStatus]++;
     }
 
-    stats.tuition.totalAmount += registration.tuitionFee || 0;
-    stats.tuition.collected += registration.montantPaye || 0;
-    stats.tuition.remaining += registration.reste || 0;
+    stats.tuition.totalAmount += Number(registration.tuitionFee) || 0;
+    stats.tuition.collected += Number(registration.montantPaye) || 0;
+    stats.tuition.remaining += Number(registration.reste) || 0;
   }
+
+  // Arrondir les montants à deux décimales.
+  const roundMoney = (value) =>
+    Math.round((value + Number.EPSILON) * 100) / 100;
+
+  stats.registrationFees.totalAmount = roundMoney(
+    stats.registrationFees.totalAmount
+  );
+
+  stats.tuition.totalAmount = roundMoney(stats.tuition.totalAmount);
+  stats.tuition.collected = roundMoney(stats.tuition.collected);
+  stats.tuition.remaining = roundMoney(stats.tuition.remaining);
 
   return stats;
 };
@@ -942,6 +1056,13 @@ const getGroupedRegistrationStats = async ({
 
   const groups = {};
 
+  const statusMap = {
+    ACTIVE: "active",
+    SUSPENDED: "suspended",
+    CANCELLED: "cancelled",
+    COMPLETED: "completed",
+  };
+
   for (const registration of registrations) {
     const group = registration.classGroupId;
 
@@ -952,13 +1073,22 @@ const getGroupedRegistrationStats = async ({
 
     if (groupField === "cycleId") {
       key = group.cycleId?._id?.toString();
-      label = group.cycleId?.name || group.cycleId?.label || "Cycle non renseigné";
+      label =
+        group.cycleId?.name ||
+        group.cycleId?.label ||
+        "Cycle non renseigné";
     } else if (groupField === "sectionId") {
       key = group.sectionId?._id?.toString() || "none";
-      label = group.sectionId?.name || group.sectionId?.label || "Sans section";
+      label =
+        group.sectionId?.name ||
+        group.sectionId?.label ||
+        "Sans section";
     } else if (groupField === "optionId") {
       key = group.optionId?._id?.toString() || "none";
-      label = group.optionId?.name || group.optionId?.label || "Sans option";
+      label =
+        group.optionId?.name ||
+        group.optionId?.label ||
+        "Sans option";
     } else if (groupField === "classGroupId") {
       key = group._id.toString();
       label = group.name;
@@ -968,6 +1098,8 @@ const getGroupedRegistrationStats = async ({
     } else if (groupField === "level") {
       key = group.level || "none";
       label = group.level || "Niveau non renseigné";
+    } else {
+      throw new Error("Critère de regroupement invalide.");
     }
 
     if (!key) key = "none";
@@ -988,16 +1120,28 @@ const getGroupedRegistrationStats = async ({
 
     groups[key].total++;
 
-    if (groups[key][registration.registerStatus] !== undefined) {
-      groups[key][registration.registerStatus]++;
+    const statusKey = statusMap[registration.registerStatus];
+
+    if (statusKey && groups[key][statusKey] !== undefined) {
+      groups[key][statusKey]++;
     }
 
-    groups[key].tuitionAmount += registration.tuitionFee || 0;
-    groups[key].tuitionCollected += registration.montantPaye || 0;
-    groups[key].tuitionRemaining += registration.reste || 0;
+    groups[key].tuitionAmount += Number(registration.tuitionFee) || 0;
+    groups[key].tuitionCollected += Number(registration.montantPaye) || 0;
+    groups[key].tuitionRemaining += Number(registration.reste) || 0;
   }
 
-  return Object.values(groups).sort((a, b) => b.total - a.total);
+  const roundMoney = (value) =>
+    Math.round((value + Number.EPSILON) * 100) / 100;
+
+  return Object.values(groups)
+    .map((group) => ({
+      ...group,
+      tuitionAmount: roundMoney(group.tuitionAmount),
+      tuitionCollected: roundMoney(group.tuitionCollected),
+      tuitionRemaining: roundMoney(group.tuitionRemaining),
+    }))
+    .sort((a, b) => b.total - a.total);
 };
 
 // =====================================================
@@ -1086,7 +1230,6 @@ const getRegistrationStatsByLevel = async ({
     outputName: "level",
   });
 };
-
 // =====================================================
 // STATS BY GENDER
 // =====================================================
@@ -1320,6 +1463,37 @@ const getRegistrationComparisonStats = async ({
 };
 
 // =====================================================
+// GET REGISTRATIONS WITH UNPAID REGISTRATION FEES
+// =====================================================
+
+const getRegistrationsNoFeePaid = async ({ schoolId } = {}) => {
+  ensureSchoolId(schoolId);
+
+  const registrations = await Register.find({
+    schoolId,
+    yearStatus: "ONGOING",
+    registrationFeePaid: false,
+  })
+    .populate({
+      path: "studentId",
+      select: "matricule nom postnom prenom sexe status",
+    })
+    .populate("yearId")
+    .populate({
+      path: "classGroupId",
+      populate: [
+        { path: "cycleId" },
+        { path: "sectionId" },
+        { path: "optionId" },
+        { path: "classroomId" },
+      ],
+    })
+    .sort({ registerDate: -1 });
+
+  return registrations;
+};
+
+// =====================================================
 // EXPORT SERVICE
 // =====================================================
 
@@ -1348,4 +1522,5 @@ module.exports = {
   getNewStudentsStats,
   getReRegistrationStats,
   getRegistrationComparisonStats,
+  getRegistrationsNoFeePaid,
 };

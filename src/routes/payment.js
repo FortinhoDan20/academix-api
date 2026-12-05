@@ -1,19 +1,68 @@
-const express = require('express')
-const { auth } = require('../middleware/authMiddleware')
-const { getAllPaids, getCurrentPaids, putYearAllPayment } = require('../controllers/payment')
-const router = new express.Router()
 
+const express = require("express");
 
+const { auth, authorizePermission } = require("../middleware/authMiddleware");
 
-router.get('/all', auth, getAllPaids)
+const {
+  createPayment,
+  getAllPayments,
+  getCurrentPayments,
+  getPaymentById,
+  getStudentPaymentHistory,
+} = require("../controllers/payment");
 
-router.get('/current', auth, getCurrentPaids)
+const router = express.Router();
 
-router.patch('/update', putYearAllPayment)
+// =====================================================
+// CREATE PAYMENT
+// =====================================================
 
+router.post(
+  "/",
+  auth,
+  authorizePermission("payments.create"),
+  createPayment
+);
 
+// =====================================================
+// PAYMENT LISTS
+// Les routes statiques doivent précéder /:paymentId
+// =====================================================
 
+router.get(
+  "/all",
+  auth,
+  authorizePermission("payments.read"),
+  getAllPayments
+);
 
+router.get(
+  "/current",
+  auth,
+  authorizePermission("payments.read"),
+  getCurrentPayments
+);
 
+// =====================================================
+// PAYMENT HISTORY BY REGISTRATION
+// =====================================================
 
-module.exports = router
+router.get(
+  "/register/:registerId/history",
+  auth,
+  authorizePermission("payments.read"),
+  getStudentPaymentHistory
+);
+
+// =====================================================
+// PAYMENT DETAILS
+// =====================================================
+
+router.get(
+  "/:paymentId",
+  auth,
+  authorizePermission("payments.read"),
+  getPaymentById
+);
+
+module.exports = router;

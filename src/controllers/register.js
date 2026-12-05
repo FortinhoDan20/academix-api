@@ -18,6 +18,7 @@ const getUserId = (req) => {
 
 
 const createRegistration = async (req, res) => {
+  
   try {
     const {
       studentId,
@@ -31,6 +32,8 @@ const createRegistration = async (req, res) => {
 
     const schoolId = getSchoolId(req);
     const userId = getUserId(req);
+
+   
 
     // Vérifier que l'établissement est identifié
     if (!schoolId) {
@@ -110,6 +113,8 @@ const getAllRegistrations = async (req, res) => {
       limit,
       search,
     });
+
+    console.log("liste des inscrits :", result.data, "pagination:", result.pagination)
 
     return res.status(200).json({
       message: "Liste des inscriptions récupérée avec succès.",
@@ -449,6 +454,30 @@ const getRegistrationStats = async (req, res) => {
   }
 };
 
+
+const getRegistersNoFeePaid = async (req, res) => {
+  try {
+     console.log("GET REGISTERS NO FEE PAID");
+    const registrations =
+      await registerService.getRegistrationsNoFeePaid({
+        schoolId: req.user.schoolId,
+      });
+
+    return res.status(200).json({
+      success: true,
+      message: "Liste des inscriptions dont les frais d'inscription ne sont pas payés.",
+      count: registrations.length,
+      data: registrations,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Erreur lors de la récupération des inscriptions non payées.",
+    });
+  }
+};
+
+
 // =====================================================
 // EXPORT CONTROLLER
 // =====================================================
@@ -464,4 +493,5 @@ module.exports = {
   getRegistrationsByStudent,
   getRegistrationsByClassGroup,
   getRegistrationStats,
+  getRegistersNoFeePaid
 };

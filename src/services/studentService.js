@@ -441,15 +441,32 @@ const getStudentById = async (schoolId, studentId) => {
     throw createError("Élève introuvable.", 404);
   }
 
-  const registers = await Register.find({
-    schoolId,
-    studentId: student._id,
-  })
-    .populate("yearId", "year")
-    .populate("cycleId", "name")
-    .populate("sectionId", "name")
-    .populate("optionId", "name")
-    .populate("classroomId", "name");
+const registers = await Register.find({
+  schoolId,
+  studentId: student._id,
+})
+  .populate("yearId", "year")
+  .populate({
+    path: "classGroupId",
+    populate: [
+      {
+        path: "cycleId",
+        select: "name",
+      },
+      {
+        path: "sectionId",
+        select: "name",
+      },
+      {
+        path: "optionId",
+        select: "name",
+      },
+      {
+        path: "classroomId",
+        select: "name",
+      },
+    ],
+  });
 
   const registersWithPayments = await Promise.all(
     registers.map(async (register) => {

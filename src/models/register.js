@@ -1,3 +1,4 @@
+
 const mongoose = require("mongoose");
 
 // =====================================================
@@ -6,28 +7,24 @@ const mongoose = require("mongoose");
 
 const paymentSchema = new mongoose.Schema(
   {
-    // Référence à la transaction du module Payment
     paymentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Payment",
       default: null,
     },
 
-    // Montant payé
     amount: {
       type: Number,
       required: true,
       min: 0,
     },
 
-    // Motif du paiement
     motif: {
       type: String,
       required: true,
       trim: true,
     },
 
-    // Date du paiement
     date: {
       type: Date,
       default: Date.now,
@@ -35,7 +32,7 @@ const paymentSchema = new mongoose.Schema(
   },
   {
     _id: true,
-  },
+  }
 );
 
 // =====================================================
@@ -44,34 +41,29 @@ const paymentSchema = new mongoose.Schema(
 
 const statusHistorySchema = new mongoose.Schema(
   {
-    // Ancien statut
     previousStatus: {
       type: String,
       enum: ["ACTIVE", "SUSPENDED", "CANCELLED", "COMPLETED", null],
       default: null,
     },
 
-    // Nouveau statut
     newStatus: {
       type: String,
       enum: ["ACTIVE", "SUSPENDED", "CANCELLED", "COMPLETED"],
       required: true,
     },
 
-    // Motif du changement
     reason: {
       type: String,
       trim: true,
       default: "",
     },
 
-    // Date du changement
     date: {
       type: Date,
       default: Date.now,
     },
 
-    // Utilisateur ayant effectué le changement
     changedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -80,7 +72,78 @@ const statusHistorySchema = new mongoose.Schema(
   },
   {
     _id: true,
+  }
+);
+
+// =====================================================
+// SUBDOCUMENT : REGISTRATION FEE SNAPSHOT
+// =====================================================
+
+const registrationFeeSnapshotSchema = new mongoose.Schema(
+  {
+    // Frais d'inscription de base revenant à l'établissement
+    baseAmount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    // Contribution Academix applicable ou non
+    contributionApplied: {
+      type: Boolean,
+      required: true,
+      default: false,
+    },
+
+    // Configuration de contribution utilisée
+    contributionConfigId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "PlatformFeeConfig",
+      default: null,
+    },
+
+    // Montant total de la contribution
+    contributionAmount: {
+      type: Number,
+      required: true,
+      min: 0,
+      default: 0,
+    },
+
+    // Part revenant à Academix
+    platformAmount: {
+      type: Number,
+      required: true,
+      min: 0,
+      default: 0,
+    },
+
+    // Part de contribution revenant à l'établissement
+    schoolAmount: {
+      type: Number,
+      required: true,
+      min: 0,
+      default: 0,
+    },
+
+    // Total exigible lors de l'inscription
+    totalAmount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    // Devise
+    currency: {
+      type: String,
+      enum: ["USD"],
+      default: "USD",
+      required: true,
+    },
   },
+  {
+    _id: false,
+  }
 );
 
 // =====================================================
@@ -113,10 +176,7 @@ const registerSchema = new mongoose.Schema(
       immutable: true,
     },
 
-    // =====================================================
-    // SOUS-CYCLE
-    // =====================================================
-
+    // Sous-cycle
     subCycle: {
       type: String,
       enum: ["ORIENTATION", "HUMANITE", null],
@@ -156,6 +216,10 @@ const registerSchema = new mongoose.Schema(
       default: [],
     },
 
+    // =================================================
+    // REGISTRATION FEES
+    // =================================================
+
     // Frais d'inscription exigibles
     fraisInscription: {
       type: Number,
@@ -163,11 +227,22 @@ const registerSchema = new mongoose.Schema(
       min: 0,
     },
 
+    // Instantané historique des frais d'inscription
+    registrationFeeSnapshot: {
+      type: registrationFeeSnapshotSchema,
+      default: null,
+      immutable: true,
+    },
+
     // Paiement intégral des frais d'inscription
     registrationFeePaid: {
       type: Boolean,
       default: false,
     },
+
+    // =================================================
+    // TUITION FEES
+    // =================================================
 
     // Frais scolaires annuels exigibles
     tuitionFee: {
@@ -177,14 +252,12 @@ const registerSchema = new mongoose.Schema(
     },
 
     // Historique des paiements scolaires
-    // Alimenté par le module Payment
     payments: {
       type: [paymentSchema],
       default: [],
     },
 
     // Total des paiements scolaires
-    // Calculé automatiquement
     montantPaye: {
       type: Number,
       default: 0,
@@ -192,7 +265,6 @@ const registerSchema = new mongoose.Schema(
     },
 
     // Reste des frais scolaires
-    // Calculé automatiquement
     reste: {
       type: Number,
       default: 0,
@@ -209,31 +281,160 @@ const registerSchema = new mongoose.Schema(
   {
     timestamps: true,
     versionKey: false,
-  },
+  }
 );
+
+// =====================================================
+// VALIDATION : REGISTRATION FEE SNAPSHOT
+// =====================================================
+
+registerSchema.pre("validate", function () {
+  const snapshot = this.registrationFeeSnapshot;
+
+  if (!snapshot) {
+    return;
+  }
+
+  const values = [
+    snapshot.baseAmount,
+    snapshot.contributionAmount,
+    snapshot.platformAmount,
+    snapshot.schoolAmount,
+    snapshot.totalAmount,
+  ];
+
+  // Vérifier que tous les montants sont numériques
+  if (
+    values.some(
+      (value) => !Number.isFinite(Number(value))
+    )
+  ) {
+    this.invalidate(
+      "registrationFeeSnapshot",
+      "Le snapshot contient des montants non numériques."
+    );
+    return;
+  }
+
+  const baseAmount = Number(snapshot.baseAmount);
+  const contributionAmount = Number(snapshot.contributionAmount);
+  const platformAmount = Number(snapshot.platformAmount);
+  const schoolAmount = Number(snapshot.schoolAmount);
+  const totalAmount = Number(snapshot.totalAmount);
+
+  const roundMoney = (value) =>
+    Math.round((value + Number.EPSILON) * 100) / 100;
+
+  const expectedTotal = roundMoney(
+    baseAmount + contributionAmount
+  );
+
+  const distributedAmount = roundMoney(
+    platformAmount + schoolAmount
+  );
+
+  // Vérifier le total exigible
+  if (roundMoney(totalAmount) !== expectedTotal) {
+    this.invalidate(
+      "registrationFeeSnapshot.totalAmount",
+      "Le total de l'instantané des frais d'inscription est incorrect."
+    );
+  }
+
+  // Vérifier la correspondance avec fraisInscription
+  if (
+    roundMoney(Number(this.fraisInscription)) !==
+    roundMoney(totalAmount)
+  ) {
+    this.invalidate(
+      "fraisInscription",
+      "Les frais d'inscription ne correspondent pas à leur instantané historique."
+    );
+  }
+
+  // Vérifier la répartition de la contribution
+  if (
+    distributedAmount !== roundMoney(contributionAmount)
+  ) {
+    this.invalidate(
+      "registrationFeeSnapshot.contributionAmount",
+      "La répartition de la contribution est incorrecte."
+    );
+  }
+
+  // Vérifier la cohérence du statut de contribution
+  if (snapshot.contributionApplied === false) {
+    if (
+      contributionAmount !== 0 ||
+      platformAmount !== 0 ||
+      schoolAmount !== 0 ||
+      snapshot.contributionConfigId != null
+    ) {
+      this.invalidate(
+        "registrationFeeSnapshot.contributionApplied",
+        "Une inscription exonérée ne peut pas contenir de contribution."
+      );
+    }
+  }
+
+  // Une contribution appliquée doit avoir une configuration
+  // et un montant strictement positif.
+  if (
+    snapshot.contributionApplied === true &&
+    (
+      !snapshot.contributionConfigId ||
+      contributionAmount <= 0
+    )
+  ) {
+    this.invalidate(
+      "registrationFeeSnapshot.contributionConfigId",
+      "Une contribution appliquée doit avoir une configuration et un montant positif."
+    );
+  }
+});
 
 // =====================================================
 // AUTOMATIC TUITION CALCULATION
 // =====================================================
 
 registerSchema.pre("validate", function () {
-  if (Number.isFinite(this.tuitionFee) && this.tuitionFee >= 0) {
-    const totalPaid = this.payments.reduce(
-      (total, payment) => total + payment.amount,
-      0,
-    );
+  const tuitionFee = Number(this.tuitionFee);
 
-    this.montantPaye = totalPaid;
+  if (
+    !Number.isFinite(tuitionFee) ||
+    tuitionFee < 0
+  ) {
+    return;
+  }
 
-    this.reste = Math.max(0, this.tuitionFee - totalPaid);
+  const roundMoney = (value) =>
+    Math.round((value + Number.EPSILON) * 100) / 100;
 
-    if (totalPaid === 0) {
-      this.paidStatus = "AUCUN_PAIEMENT";
-    } else if (totalPaid >= this.tuitionFee) {
-      this.paidStatus = "SOLDE";
-    } else {
-      this.paidStatus = "PAIEMENT_ENCOURS";
-    }
+  // Calculer le total des paiements scolaires
+  const totalPaid = roundMoney(
+    (this.payments || []).reduce(
+      (total, payment) =>
+        total + Number(payment.amount || 0),
+      0
+    )
+  );
+
+  const normalizedTuitionFee = roundMoney(tuitionFee);
+
+  this.montantPaye = totalPaid;
+
+  this.reste = Math.max(
+    0,
+    roundMoney(normalizedTuitionFee - totalPaid)
+  );
+
+  // Déterminer le statut de paiement
+  if (totalPaid === 0) {
+    this.paidStatus = "AUCUN_PAIEMENT";
+  } else if (totalPaid >= normalizedTuitionFee) {
+    this.paidStatus = "SOLDE";
+  } else {
+    this.paidStatus = "PAIEMENT_ENCOURS";
   }
 });
 
@@ -251,7 +452,7 @@ registerSchema.index(
   {
     unique: true,
     name: "unique_student_registration_per_year",
-  },
+  }
 );
 
 // Recherche par établissement, année et statut
@@ -278,6 +479,7 @@ registerSchema.index({
 // =====================================================
 
 const Register =
-  mongoose.models.Register || mongoose.model("Register", registerSchema);
+  mongoose.models.Register ||
+  mongoose.model("Register", registerSchema);
 
 module.exports = Register;

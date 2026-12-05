@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const counterSchema = new mongoose.Schema(
@@ -10,7 +9,6 @@ const counterSchema = new mongoose.Schema(
       trim: true,
       immutable: true,
     },
-
     sequence: {
       type: Number,
       required: true,
@@ -21,9 +19,12 @@ const counterSchema = new mongoose.Schema(
   {
     timestamps: true,
     versionKey: false,
-  },
+    strict: true,
+  }
 );
 
-module.exports =
+const Counter =
   mongoose.models.Counter ||
   mongoose.model("Counter", counterSchema);
+
+module.exports = Counter;

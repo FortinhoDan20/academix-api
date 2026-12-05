@@ -52,6 +52,12 @@ router.put(
   authorizePermission('registrations.update'),
   register.updateRegistration
 )
+router.get(
+  "/no-registration-fee-paid",
+  auth,
+  authorizePermission('registrations.read'),
+  register.getRegistersNoFeePaid,
+);
 
 // Détails d'une inscription
 router.get(
@@ -92,5 +98,8 @@ router.patch(
   authorizePermission('registrations.complete'),
   register.completeRegistration
 )
+
+
+
 
 module.exports = router

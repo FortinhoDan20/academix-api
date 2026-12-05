@@ -1,21 +1,36 @@
-const Counter = require('../models/counter')
+const Counter = require("../models/counter");
 
+const generatePaymentNumber = async (schoolId, session) => {
+  if (!schoolId) {
+    throw new Error("L'identifiant de l'établissement est obligatoire.");
+  }
 
-const generatePaymentNumber = async (schoolId) => {
+  if (!session) {
+    throw new Error("Une session MongoDB est obligatoire.");
+  }
+
   const year = new Date().getFullYear().toString();
+  const key = `payment:${schoolId}:${year}`;
 
   const counter = await Counter.findOneAndUpdate(
-    { name: "payment", schoolId, year },
-    { $inc: { seq: 1 } },
+    { key },
     {
-    returnDocument: "after",
-    upsert: true
-  }
+      $inc: { sequence: 1 },
+      $setOnInsert: { key },
+    },
+    {
+      new: true,
+      upsert: true,
+      setDefaultsOnInsert: true,
+      session,
+    }
   );
 
-  const number = counter.seq.toString().padStart(5, "0");
+  if (!counter) {
+    throw new Error("Impossible de générer le numéro de paiement.");
+  }
 
-  return `PAY-${year}-${number}`;
+  return `PAY-${year}-${counter.sequence.toString().padStart(5, "0")}`;
 };
 
 module.exports = generatePaymentNumber;

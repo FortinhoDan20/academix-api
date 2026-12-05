@@ -1,28 +1,62 @@
-const mongoose = require('mongoose')
 
+const mongoose = require("mongoose");
 
-const revSchoolSchema = new mongoose.Schema({
-
+const revSchoolSchema = new mongoose.Schema(
+  {
     schoolId: {
-       type: mongoose.Schema.Types.ObjectId,
-       ref: "School",
-       required: true
-     },
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "School",
+      required: true,
+    },
+
     paymentId: {
-              type: mongoose.Schema.Types.ObjectId,
-              ref: "Payment",
-              required: true
-            },
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Payment",
+      required: true,
+    },
+
     registerId: {
-         type: mongoose.Schema.Types.ObjectId,
-         ref: "Register",
-         required: true
-       },
-    feeConfig: { type: Number, required: true },
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Register",
+      required: true,
+    },
 
+    amount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
 
-}, {
-    timestamps: true
-})
+    currency: {
+      type: String,
+      enum: ["USD"],
+      default: "USD",
+    },
 
-module.exports = mongoose.model("RevSchool", revSchoolSchema);
+    contributionType: {
+      type: String,
+      enum: ["REGISTRATION"],
+      required: true,
+    },
+  },
+  {
+    timestamps: true,
+    versionKey: false,
+  }
+);
+
+revSchoolSchema.index(
+  { paymentId: 1 },
+  { unique: true, name: "unique_school_revenue_per_payment" }
+);
+
+revSchoolSchema.index({
+  schoolId: 1,
+  createdAt: -1,
+});
+
+const RevSchool =
+  mongoose.models.RevSchool ||
+  mongoose.model("RevSchool", revSchoolSchema);
+
+module.exports = RevSchool;

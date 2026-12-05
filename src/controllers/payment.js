@@ -1,217 +1,113 @@
-const Payment = require("../models/payment");
-const Year = require('../models/schoolYear')
-const Fees = require("../models/fees");
-const generateReceipt = require("../utils/generateReceipt");
-const RevAcademix = require("../models/revAcademix");
-const RevSchool = require("../models/revSchool");
 const asyncHandler = require("express-async-handler");
-const Register = require("../models/register");
-const generatePaymentNumber = require("../utils/generatePaymentNumber");
+const paymentService = require("../services/paymentService");
 
+// =====================================================
+// CREATE PAYMENT
+// =====================================================
 
+const createPayment = asyncHandler(async (req, res) => {
+  const {
+    registerId,
+    amountPaid,
+    feeType,
+    paymentMode,
+    month,
+    tranche,
+  } = req.body;
 
-const getAllPaids = asyncHandler(async (req, res) => {
-  try {
+  const payment = await paymentService.createPayment({
+    schoolId: req.user.schoolId,
+    cashierId: req.user._id || req.user.id,
+    registerId,
+    amountPaid,
+    feeType,
+    paymentMode,
+    month,
+    tranche,
+  });
 
-    const payments = await Payment.find({
-      schoolId: req.user.schoolId,
-    })
-      .populate("cashierId")
-      .populate({
-        path: "registerId",
-        populate: [
-          {
-            path: "studentId",
-            select: "matricule nom postnom prenom sexe",
-          },
-          {
-            path: "classroomId",
-            select: "name",
-          },
-          {
-            path: "cycleId",
-            select: "name",
-          },
-          {
-            path: "yearId",
-            select: "year",
-          },
-          {
-            path: "sectionId",
-            select: "name",
-          },
-          {
-            path: "optionId",
-            select: "name",
-          },
-        ],
-      });
-
-    res.status(200).json({
-      error: false,
-      data: payments,
-    });
-  } catch (e) {
-    res.status(500).json({
-      error: true,
-      message: e.message,
-    });
-  }
+  return res.status(201).json({
+    success: true,
+    message: "Paiement enregistré avec succès.",
+    data: payment,
+  });
 });
 
-const getCurrentPaids = asyncHandler(async (req, res) => {
-  try {
-    const currentYear = await Year.findOne({
-          current: true,
-        });
-    
-        if (!currentYear) {
-          return res.status(404).json({
-            message: "Aucune année scolaire en cours.",
-          });
-        }
-    const payments = await Payment.find({
-      schoolId: req.user.schoolId,
-      yearId: currentYear._id,
-    })
-      .populate("cashierId", "name")
-      .populate({
-        path: "registerId",
-        populate: [
-          {
-            path: "studentId",
-            select: "matricule nom postnom prenom sexe",
-          },
-          {
-            path: "classroomId",
-            select: "name",
-          },
-          {
-            path: "cycleId",
-            select: "name",
-          },
-          {
-            path: "yearId",
-            select: "year",
-          },
-          {
-            path: "sectionId",
-            select: "name",
-          },
-          {
-            path: "optionId",
-            select: "name",
-          },
-        ],
-      })
-      .populate("yearId", "year")
+// =====================================================
+// GET ALL PAYMENTS
+// =====================================================
 
-    res.status(200).json({
-      error: false,
-      data: payments,
-    });
-  } catch (e) {
-    res.status(500).json({
-      error: true,
-      message: e.message,
-    });
-  }
+const getAllPayments = asyncHandler(async (req, res) => {
+  const filters = {
+    feeType: req.query.feeType,
+    registerId: req.query.registerId,
+    yearId: req.query.yearId,
+  };
+
+  const payments = await paymentService.getAllPayments({
+    schoolId: req.user.schoolId,
+    filters,
+  });
+
+  return res.status(200).json({
+    success: true,
+    count: payments.length,
+    data: payments,
+  });
 });
 
-const putYearAllPayment = asyncHandler(async (req, res) => {
-  try {
-    const currentYear = await Year.findOne({ current: true });
+// =====================================================
+// GET CURRENT YEAR PAYMENTS
+// =====================================================
 
-    if (!currentYear) {
-      return res.status(404).json({
-        error: true,
-        message: "Aucune année scolaire en cours.",
-      });
-    }
+const getCurrentPayments = asyncHandler(async (req, res) => {
+  const payments = await paymentService.getCurrentPayments({
+    schoolId: req.user.schoolId,
+  });
 
-    const result = await Payment.updateMany(
-      {
-        $or: [
-          { yearId: { $exists: false } },
-          { yearId: null }
-        ]
-      },
-      {
-        $set: {
-          yearId: currentYear._id,
-        },
-      }
-    );
-
-    return res.status(200).json({
-      error: false,
-      message: "Tous les paiements ont été mis à jour.",
-      modifiedCount: result.modifiedCount,
-      matchedCount: result.matchedCount,
-    });
-  } catch (e) {
-    console.error(e);
-
-    return res.status(500).json({
-      error: true,
-      message: e.message,
-    });
-  }
+  return res.status(200).json({
+    success: true,
+    count: payments.length,
+    data: payments,
+  });
 });
 
+// =====================================================
+// GET PAYMENT DETAILS
+// =====================================================
 
-const getRegisterRecu = asyncHandler(async (req, res) => {
-  try {
-    const payment = await Payment.findById(req.params.id)
-      .populate("cashierId")
-      .populate("schoolId", "SchoolName")
-      .populate({
-        path: "registerId",
-        populate: [
-          {
-            path: "studentId",
-            select: "matricule nom postnom prenom sexe",
-          },
-          {
-            path: "classroomId",
-            select: "name",
-          },
-          {
-            path: "cycleId",
-            select: "name",
-          },
-          {
-            path: "yearId",
-            select: "year",
-          },
-          {
-            path: "sectionId",
-            select: "name",
-          },
-          {
-            path: "optionId",
-            select: "name",
-          },
-        ],
-      });
+const getPaymentById = asyncHandler(async (req, res) => {
+  const payment = await paymentService.getPaymentById({
+    paymentId: req.params.paymentId,
+    schoolId: req.user.schoolId,
+  });
 
-    if (!payment) {
-      return res.status(404).json({
-        error: true,
-        message: "Paiement introuvable",
-      });
-    }
-
-    res.status(200).json({
-      error: false,
-      data: payment,
-    });
-  } catch (e) {
-    res.status(500).json({
-      error: true,
-      message: e.message,
-    });
-  }
+  return res.status(200).json({
+    success: true,
+    data: payment,
+  });
 });
 
-module.exports = { getAllPaids, getCurrentPaids, getRegisterRecu, putYearAllPayment };
+// =====================================================
+// GET STUDENT PAYMENT HISTORY
+// =====================================================
+
+const getStudentPaymentHistory = asyncHandler(async (req, res) => {
+  const history = await paymentService.getStudentPaymentHistory({
+    registerId: req.params.registerId,
+    schoolId: req.user.schoolId,
+  });
+
+  return res.status(200).json({
+    success: true,
+    data: history,
+  });
+});
+
+module.exports = {
+  createPayment,
+  getAllPayments,
+  getCurrentPayments,
+  getPaymentById,
+  getStudentPaymentHistory,
+};
