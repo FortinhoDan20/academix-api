@@ -722,6 +722,53 @@ const getPaymentById = async ({ paymentId, schoolId }) => {
 };
 
 // =====================================================
+// GET VERIFY PAYMENT BY ID
+// =====================================================
+
+const verifyPayment = async ({ paymentId }) => {
+  validateObjectId(paymentId, "paymentId");
+
+  const payment = await Payment.findById(paymentId)
+    .populate("schoolId", "schoolName schoolCode")
+    .populate({
+      path: "registerId",
+      populate: [
+        {
+          path: "studentId",
+          select: "nom postnom prenom matricule",
+        },
+        {
+          path: "classGroupId",
+          populate: [
+            { path: "cycleId", select: "name" },
+            { path: "sectionId", select: "name" },
+            { path: "optionId", select: "name" },
+            { path: "classroomId", select: "name" },
+          ],
+        },
+      ],
+    });
+
+  if (!payment) {
+    throw createError("Reçu introuvable.", 404);
+  }
+
+  return {
+    paymentNumber: payment.paymentNumber,
+    feeType: payment.feeType,
+    paymentMode: payment.paymentMode,
+    month: payment.month,
+    tranche: payment.tranche,
+    amountPaid: payment.amountPaid,
+    date: payment.date,
+    createdAt: payment.createdAt,
+
+    schoolId: payment.schoolId,
+    registerId: payment.registerId,
+  };
+};
+
+// =====================================================
 // GET STUDENT PAYMENT HISTORY
 // =====================================================
 
@@ -773,4 +820,5 @@ module.exports = {
   getCurrentPayments,
   getPaymentById,
   getStudentPaymentHistory,
+  verifyPayment
 };

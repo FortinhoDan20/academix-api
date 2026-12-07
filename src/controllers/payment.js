@@ -89,6 +89,23 @@ const getPaymentById = asyncHandler(async (req, res) => {
 });
 
 // =====================================================
+// GET  VERIFY PAYMENT DETAILS
+// =====================================================
+
+const verifyReceipt = asyncHandler(async (req, res) => {
+
+  const payment = await paymentService.verifyPayment({
+    paymentId: req.params.paymentId,
+  });
+
+  return res.status(200).json({
+    success: true,
+    message: "Reçu vérifié avec succès.",
+    data: payment,
+  });
+});
+
+// =====================================================
 // GET STUDENT PAYMENT HISTORY
 // =====================================================
 
@@ -110,4 +127,5 @@ module.exports = {
   getCurrentPayments,
   getPaymentById,
   getStudentPaymentHistory,
+  verifyReceipt
 };

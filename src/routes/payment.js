@@ -9,6 +9,7 @@ const {
   getCurrentPayments,
   getPaymentById,
   getStudentPaymentHistory,
+  verifyReceipt,
 } = require("../controllers/payment");
 
 const router = express.Router();
@@ -54,6 +55,10 @@ router.get(
   getStudentPaymentHistory
 );
 
+// Vérification publique d'un reçu
+
+router.get("/:paymentId/verify", verifyReceipt);
+
 // =====================================================
 // PAYMENT DETAILS
 // =====================================================
@@ -64,5 +69,7 @@ router.get(
   authorizePermission("payments.read"),
   getPaymentById
 );
+
+
 
 module.exports = router;
