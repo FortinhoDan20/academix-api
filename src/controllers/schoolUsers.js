@@ -17,6 +17,7 @@ const {
 // ==========================================
 
 const createSchoolUser = asyncHandler(async (req, res) => {
+  console.log("DONNÉES REÇUES :", req.body);
   const result = await createUser(req.body || {}, req);
 
   return res.status(201).json({

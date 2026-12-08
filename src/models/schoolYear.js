@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 
 const schoolYearSchema = new mongoose.Schema(
   {
+    // Année scolaire au format YYYY-YYYY
     year: {
       type: String,
       required: [true, "L'année scolaire est obligatoire."],
@@ -13,17 +14,20 @@ const schoolYearSchema = new mongoose.Schema(
       ],
     },
 
+    // Indique si cette année est l'année courante
     current: {
       type: Boolean,
       default: false,
     },
 
+    // Utilisateur ayant créé l'année scolaire
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       default: null,
     },
 
+    // Dernier utilisateur ayant modifié l'année scolaire
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -51,7 +55,9 @@ schoolYearSchema.index(
   { current: 1 },
   {
     unique: true,
-    partialFilterExpression: { current: true },
+    partialFilterExpression: {
+      current: true,
+    },
     name: "one_current_year_platform",
   }
 );

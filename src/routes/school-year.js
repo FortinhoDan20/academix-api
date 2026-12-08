@@ -13,6 +13,7 @@ const {
 
 const router = express.Router();
 
+// Toutes les routes nécessitent une authentification
 router.use(auth);
 
 // Création réservée au SUPER_ADMIN

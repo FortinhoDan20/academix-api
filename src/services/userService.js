@@ -88,10 +88,10 @@ const validateAdminRequester = (req) => {
 const validateUserData = (data) => {
   const name = String(data.name || "").trim();
   const email = String(data.email || "").trim();
-
-  const roleCode = String(data.roleCode || "")
-    .trim()
-    .toUpperCase();
+  const role = String(data.role || "").trim().toUpperCase();
+  const nomUtilisateur = normalizeUsername(
+    String(data.nomUtilisateur || "")
+  );
 
   if (!name || name.length > 150) {
     throw createError(
@@ -113,7 +113,7 @@ const validateUserData = (data) => {
     );
   }
 
-  if (!ALLOWED_ROLES.includes(roleCode)) {
+  if (!ALLOWED_ROLES.includes(role)) {
     throw createError(
       "Le rôle demandé n'est pas autorisé.",
       400,
@@ -121,11 +121,7 @@ const validateUserData = (data) => {
     );
   }
 
-  const username = data.username
-    ? normalizeUsername(String(data.username))
-    : null;
-
-  if (username && (username.length < 3 || username.length > 50)) {
+  if (nomUtilisateur.length < 3 || nomUtilisateur.length > 50) {
     throw createError(
       "Le nom d'utilisateur doit contenir entre 3 et 50 caractères.",
       400,
@@ -136,47 +132,9 @@ const validateUserData = (data) => {
   return {
     name,
     email: normalizeEmail(email),
-    roleCode,
-    username,
+    nomUtilisateur,
+    role,
   };
-};
-
-// ==========================================
-// GÉNÉRATION DU NOM D'UTILISATEUR
-// ==========================================
-
-const generateUsernameBase = (name) => {
-  const base = normalizeText(name)
-    .replace(/[^a-z0-9]+/g, ".")
-    .replace(/\.{2,}/g, ".")
-    .replace(/^\.|\.$/g, "");
-
-  if (!base) {
-    throw createError(
-      "Impossible de générer le nom d'utilisateur.",
-      400,
-      "USERNAME_GENERATION_FAILED"
-    );
-  }
-
-  return base.slice(0, 45);
-};
-
-const generateUniqueUsername = async (base, session) => {
-  let username = base;
-  let counter = 2;
-
-  while (
-    await User.exists({
-      nomUtilisateur: username,
-    }).session(session)
-  ) {
-    const suffix = String(counter);
-    username = `${base.slice(0, 50 - suffix.length)}${suffix}`;
-    counter++;
-  }
-
-  return username;
 };
 
 // ==========================================
@@ -190,14 +148,13 @@ const createUser = async (data, req) => {
   const {
     name,
     email,
-    roleCode,
-    username: requestedUsername,
+    nomUtilisateur,
+    role,
   } = validatedData;
 
   const session = await mongoose.startSession();
 
   let createdUser = null;
-  let finalUsername = null;
   let roleName = null;
 
   try {
@@ -237,13 +194,13 @@ const createUser = async (data, req) => {
 
       // Charger le rôle autorisé.
 
-      const role = await Role.findOne({
-        code: roleCode,
+      const selectedRole = await Role.findOne({
+        code: role,
         scope: "SCHOOL",
         isActive: true,
       }).session(session);
 
-      if (!role) {
+      if (!selectedRole) {
         throw createError(
           "Le rôle demandé n'existe pas ou n'est pas actif.",
           404,
@@ -251,26 +208,17 @@ const createUser = async (data, req) => {
         );
       }
 
-      // Générer ou vérifier le nom d'utilisateur.
+      // Vérifier le nom d'utilisateur globalement.
 
-      if (requestedUsername) {
-        const existingUsername = await User.exists({
-          nomUtilisateur: requestedUsername,
-        }).session(session);
+      const existingUsername = await User.exists({
+        nomUtilisateur,
+      }).session(session);
 
-        if (existingUsername) {
-          throw createError(
-            "Ce nom d'utilisateur est déjà utilisé.",
-            409,
-            "USERNAME_ALREADY_EXISTS"
-          );
-        }
-
-        finalUsername = requestedUsername;
-      } else {
-        finalUsername = await generateUniqueUsername(
-          generateUsernameBase(name),
-          session
+      if (existingUsername) {
+        throw createError(
+          "Ce nom d'utilisateur est déjà utilisé.",
+          409,
+          "USERNAME_ALREADY_EXISTS"
         );
       }
 
@@ -288,12 +236,12 @@ const createUser = async (data, req) => {
             name,
             email,
 
-            nomUtilisateur: finalUsername,
+            nomUtilisateur,
             password: hashedPassword,
 
-            roleIds: [role._id],
-            roleId: role._id,
-            role: role.code.toLowerCase(),
+            roleIds: [selectedRole._id],
+            roleId: selectedRole._id,
+            role: selectedRole.code.toLowerCase(),
 
             isPrimaryAdmin: false,
             isPrimaryPromoter: false,
@@ -310,7 +258,7 @@ const createUser = async (data, req) => {
       );
 
       createdUser = user;
-      roleName = role.code;
+      roleName = selectedRole.code;
 
       // Journal d'audit.
 
@@ -318,14 +266,14 @@ const createUser = async (data, req) => {
         req,
         module: "USERS",
         action: "CREATE",
-        description: `Création du compte ${user.name} (${role.code})`,
+        description: `Création du compte ${user.name} (${selectedRole.code})`,
         resourceType: "USER",
         resourceId: user._id,
         metadata: {
           name: user.name,
           email: user.email,
-          username: user.nomUtilisateur,
-          role: role.code,
+          nomUtilisateur: user.nomUtilisateur,
+          role: selectedRole.code,
           accountStatus: user.accountStatus,
         },
         session,
@@ -350,6 +298,7 @@ const createUser = async (data, req) => {
         expiresAt: activationResult?.expiresAt || null,
         development: activationResult?.development || null,
       };
+
     } catch (error) {
       console.error(
         "Erreur d'envoi du lien d'activation :",
@@ -362,7 +311,7 @@ const createUser = async (data, req) => {
         id: createdUser._id,
         name: createdUser.name,
         email: createdUser.email,
-        username: createdUser.nomUtilisateur,
+        nomUtilisateur: createdUser.nomUtilisateur,
         role: roleName,
         accountStatus: createdUser.accountStatus,
         isActive: createdUser.isActive,
@@ -397,7 +346,7 @@ const listSchoolUsers = async (query, req) => {
   const limit = Math.min(100, Math.max(1, requestedLimit));
 
   const search = String(query.search || "").trim();
-  const roleCode = String(query.roleCode || "").trim().toUpperCase();
+  const roleCode = String(query.role || "").trim().toUpperCase();
   const accountStatus = String(query.accountStatus || "")
     .trim()
     .toUpperCase();
@@ -501,7 +450,6 @@ const listSchoolUsers = async (query, req) => {
   };
 };
 
-
 // ==========================================
 // CONSULTATION DÉTAILLÉE D'UN UTILISATEUR
 // ==========================================
@@ -597,6 +545,7 @@ const getManageableSchoolUser = async (userId, requester, session = null) => {
   return user;
 };
 
+
 // ==========================================
 // OUTIL : FORMAT DE RÉPONSE UTILISATEUR
 // ==========================================
@@ -638,9 +587,9 @@ const updateSchoolUser = async (userId, data, req) => {
   const allowedFields = [
     "name",
     "email",
-    "username",
+    "nomUtilisateur",
     "preferredLanguage",
-    "roleCode",
+    "role",
   ];
 
   const submittedFields = Object.keys(data);
@@ -719,8 +668,8 @@ const updateSchoolUser = async (userId, data, req) => {
       }
 
       // Nom d'utilisateur globalement unique
-      if (Object.prototype.hasOwnProperty.call(data, "username")) {
-        const username = normalizeUsername(String(data.username || ""));
+      if (Object.prototype.hasOwnProperty.call(data, "nomUtilisateur")) {
+        const username = normalizeUsername(String(data.nomUtilisateur || ""));
 
         if (username.length < 3 || username.length > 50) {
           throw createError(
@@ -770,8 +719,8 @@ const updateSchoolUser = async (userId, data, req) => {
       }
 
       // Changement de rôle
-      if (Object.prototype.hasOwnProperty.call(data, "roleCode")) {
-        const roleCode = String(data.roleCode || "")
+      if (Object.prototype.hasOwnProperty.call(data, "role")) {
+        const roleCode = String(data.role || "")
           .trim()
           .toUpperCase();
 
@@ -835,7 +784,7 @@ const updateSchoolUser = async (userId, data, req) => {
       updatedUser = user;
     });
 
-    // Les sessions existantes sont révoquées après un changement de rôle.
+    // Révoquer les sessions après un changement de rôle.
     if (roleChanged) {
       await revokeAllUserSessions(updatedUser._id);
     }
@@ -855,10 +804,6 @@ const updateSchoolUser = async (userId, data, req) => {
     await session.endSession();
   }
 };
-
-// ==========================================
-// DÉSACTIVATION D'UN UTILISATEUR
-// ==========================================
 
 const disableSchoolUser = async (userId, data, req) => {
   const requester = validateAdminRequester(req);
@@ -1052,6 +997,7 @@ const resendSchoolUserActivation = async (userId, req) => {
   };
 };
 
+
 // ==========================================
 // HISTORIQUE D'UN UTILISATEUR
 // ==========================================
@@ -1110,7 +1056,7 @@ const getSchoolUserHistory = async (userId, query, req) => {
             id: log.userId._id,
             name: log.userId.name,
             email: log.userId.email,
-            username: log.userId.nomUtilisateur,
+            nomUtilisateur: log.userId.nomUtilisateur,
           }
         : null,
       module: log.module,
@@ -1130,6 +1076,9 @@ const getSchoolUserHistory = async (userId, query, req) => {
 };
 
 
+// ==========================================
+// EXPORTS
+// ==========================================
 
 module.exports = {
   createUser,

@@ -10,9 +10,10 @@ let transporter = null;
 function getEmailMode() {
   const environment = (
     process.env.NODE_ENV || "development"
-  ).toLowerCase();
+  ).trim().toLowerCase();
 
-  // En développement, MOCK est le mode par défaut.
+  // MOCK par défaut en développement.
+  // SMTP par défaut en production.
   const defaultMode =
     environment === "production" ? "smtp" : "mock";
 
@@ -21,13 +22,15 @@ function getEmailMode() {
   ).trim().toLowerCase();
 
   if (!["mock", "smtp"].includes(mode)) {
-    throw new Error("Le mode d'envoi des e-mails est invalide.");
+    throw new Error(
+      "Le mode d'envoi des e-mails est invalide."
+    );
   }
 
-  // Sécurité : interdire MOCK en production.
+  // MOCK interdit en production.
   if (environment === "production" && mode === "mock") {
     throw new Error(
-      "Le mode MOCK est interdit en environnement de production."
+      "Le mode MOCK est interdit en production."
     );
   }
 
@@ -35,23 +38,29 @@ function getEmailMode() {
 }
 
 // ==========================================
-// CONFIGURATION SMTP
+// VALIDATION DE LA CONFIGURATION SMTP
 // ==========================================
 
-function getTransporter() {
-  if (transporter) {
-    return transporter;
-  }
-
+function getSmtpConfig() {
   const {
     SMTP_HOST,
     SMTP_PORT,
     SMTP_USER,
     SMTP_PASS,
+    SMTP_FROM_NAME,
+    SMTP_FROM_EMAIL,
   } = process.env;
 
-  if (!SMTP_HOST || !SMTP_PORT || !SMTP_USER || !SMTP_PASS) {
-    throw new Error("La configuration SMTP est incomplète.");
+  if (
+    !SMTP_HOST ||
+    !SMTP_PORT ||
+    !SMTP_USER ||
+    !SMTP_PASS ||
+    !SMTP_FROM_EMAIL
+  ) {
+    throw new Error(
+      "La configuration SMTP est incomplète."
+    );
   }
 
   const port = Number(SMTP_PORT);
@@ -60,29 +69,96 @@ function getTransporter() {
     throw new Error("Le port SMTP est invalide.");
   }
 
-  transporter = nodemailer.createTransport({
-    host: SMTP_HOST,
+  if (
+    port !== 587 &&
+    port !== 465 &&
+    port !== 25
+  ) {
+    throw new Error(
+      "Le port SMTP configuré n'est pas pris en charge."
+    );
+  }
+
+  return {
+    host: SMTP_HOST.trim(),
     port,
-    secure: port === 465,
+    user: SMTP_USER.trim(),
+    pass: SMTP_PASS,
+    fromName: SMTP_FROM_NAME?.trim() || "Academix ERP",
+    fromEmail: SMTP_FROM_EMAIL.trim(),
+  };
+}
+
+// ==========================================
+// CRÉATION DU TRANSPORTEUR SMTP
+// ==========================================
+
+function getTransporter() {
+  if (transporter) {
+    return transporter;
+  }
+
+  const config = getSmtpConfig();
+
+  transporter = nodemailer.createTransport({
+    host: config.host,
+    port: config.port,
+
+    // Port 465 : TLS direct.
+    // Port 587 : STARTTLS.
+    secure: config.port === 465,
+
+    // Exiger STARTTLS sur le port 587.
+    requireTLS: config.port === 587,
+
     auth: {
-      user: SMTP_USER,
-      pass: SMTP_PASS,
+      user: config.user,
+      pass: config.pass,
     },
+
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 30000,
   });
 
   return transporter;
 }
 
 // ==========================================
+// CONFIGURATION DE L'EXPÉDITEUR
+// ==========================================
+
+function getEmailSender() {
+  const config = getSmtpConfig();
+
+  return {
+    name: config.fromName,
+    address: config.fromEmail,
+  };
+}
+
+// ==========================================
 // ENVOI DES E-MAILS
 // ==========================================
 
-async function sendEmail({ to, subject, html, text }) {
+async function sendEmail({
+  to,
+  subject,
+  html,
+  text,
+}) {
   if (!to || typeof to !== "string") {
-    throw new Error("L'adresse du destinataire est obligatoire.");
+    throw new Error(
+      "L'adresse du destinataire est obligatoire."
+    );
   }
 
-  if (!subject || !html) {
+  if (
+    !subject ||
+    typeof subject !== "string" ||
+    !html ||
+    typeof html !== "string"
+  ) {
     throw new Error(
       "Le sujet et le contenu HTML sont obligatoires."
     );
@@ -90,15 +166,18 @@ async function sendEmail({ to, subject, html, text }) {
 
   const mode = getEmailMode();
 
-  // ------------------------------------------
+  // ========================================
   // MODE MOCK
-  // ------------------------------------------
+  // ========================================
 
   if (mode === "mock") {
     console.log("\n========== EMAIL MOCK ==========");
     console.log("Destinataire :", to);
     console.log("Sujet :", subject);
-    console.log("Contenu texte :", text || "(non fourni)");
+    console.log(
+      "Contenu texte :",
+      text || "(non fourni)"
+    );
     console.log("================================\n");
 
     return {
@@ -109,34 +188,26 @@ async function sendEmail({ to, subject, html, text }) {
     };
   }
 
-  // ------------------------------------------
+  // ========================================
   // MODE SMTP
-  // ------------------------------------------
-
-  const fromName =
-    process.env.EMAIL_FROM_NAME || "Academix ERP";
-
-  const fromAddress = process.env.EMAIL_FROM_ADDRESS;
-
-  if (!fromAddress) {
-    throw new Error(
-      "L'adresse expéditrice n'est pas configurée."
-    );
-  }
-
-  const mailTransporter = getTransporter();
+  // ========================================
 
   try {
+    const mailTransporter = getTransporter();
+    const sender = getEmailSender();
+
     const result = await mailTransporter.sendMail({
-      from: {
-        name: fromName,
-        address: fromAddress,
-      },
+      from: sender,
       to,
       subject,
       html,
       text: text || undefined,
     });
+
+    console.log(
+      "[EMAIL] E-mail envoyé avec succès :",
+      result.messageId
+    );
 
     return {
       success: true,
@@ -145,14 +216,21 @@ async function sendEmail({ to, subject, html, text }) {
       message: "E-mail envoyé avec succès.",
     };
   } catch (error) {
-    console.error("Erreur SMTP :", error.message);
+    // Ne jamais exposer les identifiants SMTP.
+    console.error("[EMAIL] Échec de l'envoi :", {
+      message: error.message,
+      code: error.code,
+      responseCode: error.responseCode,
+    });
 
-    throw new Error("L'envoi de l'e-mail a échoué.");
+    throw new Error(
+      "L'envoi de l'e-mail a échoué."
+    );
   }
 }
 
 // ==========================================
-// VERIFICATION DE LA CONNEXION EMAIL
+// VÉRIFICATION DE LA CONNEXION SMTP
 // ==========================================
 
 async function verifyEmailConnection() {
@@ -167,9 +245,9 @@ async function verifyEmailConnection() {
     };
   }
 
-  const mailTransporter = getTransporter();
-
   try {
+    const mailTransporter = getTransporter();
+
     await mailTransporter.verify();
 
     return {
@@ -178,11 +256,26 @@ async function verifyEmailConnection() {
       message: "Connexion SMTP réussie.",
     };
   } catch (error) {
-    console.error("Erreur de vérification SMTP :", error.message);
+    console.error("[EMAIL] Échec de vérification SMTP :", {
+      message: error.message,
+      code: error.code,
+      responseCode: error.responseCode,
+    });
 
     throw new Error(
       "Impossible de vérifier la connexion SMTP."
     );
+  }
+}
+
+// ==========================================
+// FERMETURE DU TRANSPORTEUR
+// ==========================================
+
+function closeEmailTransporter() {
+  if (transporter) {
+    transporter.close();
+    transporter = null;
   }
 }
 
@@ -193,4 +286,5 @@ async function verifyEmailConnection() {
 module.exports = {
   sendEmail,
   verifyEmailConnection,
+  closeEmailTransporter,
 };
