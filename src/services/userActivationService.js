@@ -1,4 +1,3 @@
-
 const crypto = require("crypto");
 const mongoose = require("mongoose");
 
@@ -42,80 +41,111 @@ function hashToken(token) {
 // EMAIL D'ACTIVATION
 // ==========================================
 
-function buildActivationEmail(name, activationUrl) {
+function buildActivationEmail(name, username, schoolName, activationUrl) {
   const safeName = escapeHtml(name);
+  const safeUsername = escapeHtml(username);
+  const safeSchoolName = escapeHtml(schoolName || "Academix ERP");
   const safeUrl = escapeHtml(activationUrl);
 
   return {
     subject: "Activation de votre compte Academix ERP",
 
     html: `
-      <div style="font-family: Arial, sans-serif; line-height: 1.6;">
-        <h2>Bienvenue sur Academix ERP</h2>
+      <div style="font-family: Arial, sans-serif; line-height: 1.7; color: #333; max-width: 600px; margin: auto;">
+        <h2 style="color: #2563eb;">Bienvenue sur Academix ERP</h2>
 
-        <p>Bonjour ${safeName},</p>
+        <p>Bonjour <strong>${safeName}</strong>,</p>
 
         <p>
-          Votre compte Academix ERP a été créé.
-          Pour l'activer, veuillez cliquer sur le bouton ci-dessous.
+          Votre compte a été créé avec succès sur Academix ERP.
+        </p>
+
+        <p>
+          Établissement : <strong>${safeSchoolName}</strong>
+        </p>
+
+        <h3>Vos informations de connexion</h3>
+
+        <div style="background: #f3f4f6; padding: 16px; border-radius: 8px;">
+          <p>
+            <strong>Nom d'utilisateur :</strong>
+            ${safeUsername}
+          </p>
+
+          <p>
+            <strong>Mot de passe :</strong>
+            À définir lors de l'activation.
+          </p>
+        </div>
+
+        <p>
+          Cliquez sur le bouton ci-dessous pour activer votre compte
+          et définir votre mot de passe.
         </p>
 
         <p style="margin: 30px 0;">
           <a
             href="${safeUrl}"
-            style="
-              background-color: #2563eb;
-              color: #ffffff;
-              padding: 12px 24px;
-              text-decoration: none;
-              border-radius: 6px;
-            "
+            style="background: #2563eb; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block;"
           >
             Activer mon compte
           </a>
         </p>
 
         <p>
-          Ce lien est valable pendant ${TOKEN_EXPIRATION_MINUTES} minutes.
+          Ce lien expire après ${TOKEN_EXPIRATION_MINUTES} minutes.
         </p>
 
         <p>
-          Si vous n'êtes pas à l'origine de cette création de compte,
+          Conservez votre nom d'utilisateur pour vos prochaines connexions.
+        </p>
+
+        <p>
+          Si vous n'êtes pas à l'origine de cette création,
           veuillez ignorer cet e-mail.
         </p>
 
-        <p>L'équipe Academix ERP</p>
+        <p>
+          Cordialement,<br />
+          <strong>L'équipe Academix ERP</strong>
+        </p>
       </div>
     `,
 
     text: `
 Bonjour ${name},
 
-Votre compte Academix ERP a été créé.
+Votre compte Academix ERP a été créé avec succès.
 
-Pour l'activer, veuillez utiliser ce lien :
+Établissement : ${schoolName || "Academix ERP"}
+
+INFORMATIONS DE CONNEXION
+Nom d'utilisateur : ${username}
+Mot de passe : À définir lors de l'activation.
+
+Activez votre compte et définissez votre mot de passe en utilisant ce lien :
 ${activationUrl}
 
-Ce lien est valable pendant ${TOKEN_EXPIRATION_MINUTES} minutes.
+Ce lien expire après ${TOKEN_EXPIRATION_MINUTES} minutes.
 
+Conservez votre nom d'utilisateur pour vos prochaines connexions.
+
+Cordialement,
 L'équipe Academix ERP
     `,
   };
 }
-
 // ==========================================
 // ÉMISSION DU LIEN D'ACTIVATION
 // ==========================================
 
 async function issueActivationLink({ userId, createdBy = null }) {
-  // 1. Vérifier l'identifiant utilisateur
-
+  // 1. Vérifier l'identifiant utilisateur.
   if (!userId || !mongoose.isValidObjectId(userId)) {
     throw new Error("L'identifiant de l'utilisateur est invalide.");
   }
 
-  // 2. Vérifier l'existence du compte
-
+  // 2. Vérifier l'existence et l'état du compte.
   const user = await User.findById(userId);
 
   if (!user) {
@@ -130,8 +160,22 @@ async function issueActivationLink({ userId, createdBy = null }) {
     throw new Error("Aucune adresse e-mail n'est associée à ce compte.");
   }
 
-  // 3. Vérifier l'URL frontend
+  if (!user.nomUtilisateur) {
+    throw new Error("Aucun nom d'utilisateur n'est associé à ce compte.");
+  }
 
+  // 3. Récupérer l'établissement associé au compte.
+  const school = user.schoolId
+    ? await School.findById(user.schoolId).select("schoolName")
+    : null;
+
+  if (!school) {
+    throw new Error(
+      "L'établissement associé à cet utilisateur est introuvable.",
+    );
+  }
+
+  // 4. Vérifier l'URL frontend.
   if (!process.env.ACADEMIX_FRONTEND_URL) {
     throw new Error("L'URL du frontend Academix ERP n'est pas configurée.");
   }
@@ -151,24 +195,16 @@ async function issueActivationLink({ userId, createdBy = null }) {
     (process.env.NODE_ENV === "production" &&
       parsedFrontendUrl.protocol !== "https:")
   ) {
-    throw new Error(
-      "Le frontend doit utiliser une URL HTTPS en production."
-    );
+    throw new Error("Le frontend doit utiliser une URL HTTPS en production.");
   }
 
-  // 4. Générer le nouveau jeton
-
+  // 5. Générer le nouveau jeton.
   const rawToken = generateRawToken();
   const tokenHash = hashToken(rawToken);
-
   const now = new Date();
+  const expiresAt = new Date(now.getTime() + TOKEN_EXPIRATION_MS);
 
-  const expiresAt = new Date(
-    now.getTime() + TOKEN_EXPIRATION_MS
-  );
-
-  // 5. Enregistrer le nouveau jeton
-
+  // 6. Enregistrer le jeton avant l'envoi de l'e-mail.
   const activationToken = await UserActivationToken.create({
     userId: user._id,
     tokenHash,
@@ -177,13 +213,16 @@ async function issueActivationLink({ userId, createdBy = null }) {
     createdBy,
   });
 
-  const activationUrl =
-    `${frontendUrl}/activate-account?token=${encodeURIComponent(rawToken)}`;
+  const activationUrl = `${frontendUrl}/activate-account?token=${encodeURIComponent(rawToken)}`;
 
-  const email = buildActivationEmail(user.name, activationUrl);
+  const email = buildActivationEmail(
+    user.name,
+    user.nomUtilisateur,
+    school.schoolName,
+    activationUrl,
+  );
 
-  // 6. Envoyer le nouvel e-mail
-
+  // 7. Envoyer le nouvel e-mail.
   let emailResult;
 
   try {
@@ -194,8 +233,7 @@ async function issueActivationLink({ userId, createdBy = null }) {
       text: email.text,
     });
   } catch (error) {
-    // L'envoi a échoué : le nouveau jeton ne doit pas rester utilisable.
-
+    // Si l'envoi échoue, le jeton créé ne doit plus être utilisable.
     try {
       await UserActivationToken.updateOne(
         { _id: activationToken._id },
@@ -203,26 +241,21 @@ async function issueActivationLink({ userId, createdBy = null }) {
           $set: {
             revokedAt: new Date(),
           },
-        }
+        },
       );
     } catch (revokeError) {
       console.error(
         "[ACTIVATION] Impossible de révoquer le jeton après échec d'envoi :",
-        revokeError.message
+        revokeError.message,
       );
     }
 
-    console.error(
-      "[ACTIVATION] Échec de l'envoi de l'e-mail :",
-      error.message
-    );
+    console.error("[ACTIVATION] Échec de l'envoi de l'e-mail :", error.message);
 
     throw new Error("Impossible d'envoyer l'e-mail d'activation.");
   }
 
-  // 7. Révoquer les anciens jetons uniquement après
-  // confirmation de l'envoi du nouvel e-mail.
-
+  // 8. Révoquer les anciens jetons uniquement après confirmation de l'envoi.
   let previousTokensRevoked = true;
 
   try {
@@ -238,22 +271,18 @@ async function issueActivationLink({ userId, createdBy = null }) {
         $set: {
           revokedAt: new Date(),
         },
-      }
+      },
     );
   } catch (error) {
-    // Important : ne jamais révoquer le nouveau jeton ici.
-    // L'e-mail a déjà été envoyé à l'utilisateur.
-
     previousTokensRevoked = false;
 
     console.error(
       "[ACTIVATION] Échec de révocation des anciens jetons :",
-      error.message
+      error.message,
     );
   }
 
-  // 8. Préparer la réponse
-
+  // 9. Préparer la réponse.
   const response = {
     success: true,
     message: "Le lien d'activation a été envoyé.",
@@ -261,11 +290,10 @@ async function issueActivationLink({ userId, createdBy = null }) {
     previousTokensRevoked,
   };
 
-  // Retourner le lien uniquement en développement avec MOCK.
-
-  const environment = (
-    process.env.NODE_ENV || "development"
-  ).trim().toLowerCase();
+  // Retourner le lien uniquement en développement avec le mode MOCK.
+  const environment = (process.env.NODE_ENV || "development")
+    .trim()
+    .toLowerCase();
 
   const isDevelopment = ["development", "dev"].includes(environment);
   const isMockMode = emailResult?.mode === "mock";
@@ -278,29 +306,17 @@ async function issueActivationLink({ userId, createdBy = null }) {
 
   return response;
 }
-
 // ==========================================
 // ACTIVATION DU COMPTE
 // ==========================================
 
-async function activateAccount({
-  token,
-  password,
-  confirmPassword,
-}) {
+async function activateAccount({ token, password, confirmPassword }) {
   let session = null;
   let currentStep = "VALIDATION";
 
   try {
-    // ========================================
-    // 1. VALIDATION DES DONNÉES
-    // ========================================
-
-    if (
-      !token ||
-      typeof token !== "string" ||
-      !/^[a-f0-9]{64}$/i.test(token)
-    ) {
+    // 1. Validation des données.
+    if (!token || typeof token !== "string" || !/^[a-f0-9]{64}$/i.test(token)) {
       throw new Error("Le jeton d'activation est invalide.");
     }
 
@@ -310,17 +326,14 @@ async function activateAccount({
       !password ||
       !confirmPassword
     ) {
-      throw new Error(
-        "Le mot de passe et sa confirmation sont obligatoires."
-      );
+      throw new Error("Le mot de passe et sa confirmation sont obligatoires.");
     }
 
     if (password !== confirmPassword) {
       throw new Error("Les mots de passe ne correspondent pas.");
     }
 
-    // 2. Vérifier la politique de sécurité du mot de passe
-
+    // 2. Vérifier la politique de sécurité du mot de passe.
     const passwordValidation = validatePassword(password);
 
     if (!passwordValidation.valid) {
@@ -329,10 +342,7 @@ async function activateAccount({
 
     const tokenHash = hashToken(token);
 
-    // ========================================
-    // 3. VÉRIFICATION PRÉALABLE DU JETON
-    // ========================================
-
+    // 3. Vérification préalable du jeton.
     currentStep = "TOKEN_PRECHECK";
 
     const existingToken = await UserActivationToken.findOne({
@@ -344,22 +354,13 @@ async function activateAccount({
     }).select("_id");
 
     if (!existingToken) {
-      throw new Error(
-        "Le lien est invalide, expiré ou déjà utilisé."
-      );
+      throw new Error("Le lien est invalide, expiré ou déjà utilisé.");
     }
-
-    // Hacher le mot de passe uniquement après validation
-    // du jeton et des données.
 
     const hashedPassword = await hashPassword(password);
 
-    // ========================================
-    // 4. DÉMARRER LA TRANSACTION
-    // ========================================
-
+    // 4. Démarrer la transaction.
     currentStep = "TRANSACTION";
-
     session = await mongoose.startSession();
 
     let result = null;
@@ -367,65 +368,49 @@ async function activateAccount({
     await session.withTransaction(async () => {
       const now = new Date();
 
-      // ======================================
-      // 5. CONSOMMATION ATOMIQUE DU JETON
-      // ======================================
-
+      // 5. Consommation atomique du jeton.
       currentStep = "TOKEN_CONSUMPTION";
 
-      const activationToken =
-        await UserActivationToken.findOneAndUpdate(
-          {
-            tokenHash,
-            purpose: "ACCOUNT_ACTIVATION",
-            usedAt: null,
-            revokedAt: null,
-            expiresAt: { $gt: now },
+      const activationToken = await UserActivationToken.findOneAndUpdate(
+        {
+          tokenHash,
+          purpose: "ACCOUNT_ACTIVATION",
+          usedAt: null,
+          revokedAt: null,
+          expiresAt: { $gt: now },
+        },
+        {
+          $set: {
+            usedAt: now,
           },
-          {
-            $set: {
-              usedAt: now,
-            },
-          },
-          {
-            new: true,
-            session,
-          }
-        );
+        },
+        {
+          new: true,
+          session,
+        },
+      );
 
       if (!activationToken) {
-        throw new Error(
-          "Le lien est invalide, expiré ou déjà utilisé."
-        );
+        throw new Error("Le lien est invalide, expiré ou déjà utilisé.");
       }
 
-      // ======================================
-      // 6. RECHERCHE DE L'UTILISATEUR
-      // ======================================
-
+      // 6. Rechercher l'utilisateur.
       currentStep = "USER_LOOKUP";
 
       if (
         !activationToken.userId ||
         !mongoose.isValidObjectId(activationToken.userId)
       ) {
-        throw new Error(
-          "La référence utilisateur du jeton est invalide."
-        );
+        throw new Error("La référence utilisateur du jeton est invalide.");
       }
 
-      const user = await User.findById(
-        activationToken.userId
-      ).session(session);
+      const user = await User.findById(activationToken.userId).session(session);
 
       if (!user) {
         throw new Error("Utilisateur introuvable.");
       }
 
-      // ======================================
-      // 7. VÉRIFICATION DE L'ÉTAT DU COMPTE
-      // ======================================
-
+      // 7. Vérifier l'état du compte.
       currentStep = "USER_VALIDATION";
 
       if (
@@ -435,10 +420,7 @@ async function activateAccount({
         throw new Error("Ce compte ne peut pas être activé.");
       }
 
-      // ======================================
-      // 8. ACTIVATION DU COMPTE UTILISATEUR
-      // ======================================
-
+      // 8. Activer le compte utilisateur.
       currentStep = "USER_ACTIVATION";
 
       user.password = hashedPassword;
@@ -451,10 +433,8 @@ async function activateAccount({
 
       await user.save({ session });
 
-      // ======================================
-      // 9. ACTIVATION DE L'ÉTABLISSEMENT
-      // UNIQUEMENT POUR LE PROMOTER PRINCIPAL
-      // ======================================
+      // 9. Activation automatique uniquement lors de
+      // la première activation du PROMOTER principal.
 
       currentStep = "SCHOOL_ACTIVATION";
 
@@ -463,27 +443,27 @@ async function activateAccount({
       if (user.isPrimaryPromoter === true) {
         if (!user.schoolId) {
           throw new Error(
-            "Le compte PROMOTER n'est associé à aucun établissement."
+            "Le compte PROMOTER n'est associé à aucun établissement.",
           );
         }
 
-        const school = await School.findById(
-          user.schoolId
-        ).session(session);
+        const school = await School.findById(user.schoolId).session(session);
 
         if (!school) {
           throw new Error(
-            "L'établissement associé au PROMOTER est introuvable."
+            "L'établissement associé au PROMOTER est introuvable.",
           );
         }
 
         if (!school.isInitialized) {
           throw new Error(
-            "L'établissement doit être initialisé avant son activation."
+            "L'établissement doit être initialisé avant son activation.",
           );
         }
 
-        if (school.status !== "ACTIVE") {
+        // Seul le statut initial PENDING_ACTIVATION
+        // permet l'activation automatique par le PROMOTER.
+        if (school.status === "PENDING_ACTIVATION") {
           school.status = "ACTIVE";
           school.activatedAt = now;
           school.activatedBy = user._id;
@@ -496,18 +476,17 @@ async function activateAccount({
           await school.save({ session });
         }
 
+        // INACTIVE et SUSPENDED ne sont jamais
+        // réactivés par l'activation du compte PROMOTER.
         activatedSchool = {
           id: school._id,
           schoolName: school.schoolName,
           status: school.status,
-          isActive: school.isActive,
+          isActive: school.status === "ACTIVE",
         };
       }
 
-      // ======================================
-      // 10. PRÉPARER LE RÉSULTAT
-      // ======================================
-
+      // 10. Préparer le résultat.
       currentStep = "RESPONSE";
 
       result = {
@@ -529,7 +508,6 @@ async function activateAccount({
     });
 
     return result;
-
   } catch (error) {
     console.error("[ACTIVATION] Échec :", {
       step: currentStep,
@@ -539,7 +517,6 @@ async function activateAccount({
     });
 
     throw error;
-
   } finally {
     if (session) {
       await session.endSession();

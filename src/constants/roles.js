@@ -1,4 +1,3 @@
-
 const PERMISSIONS = require("./permissions");
 
 const ROLES = {
@@ -9,8 +8,7 @@ const ROLES = {
   SUPER_ADMIN: {
     name: "Super Administrateur",
     code: "SUPER_ADMIN",
-    description:
-      "Administration et supervision de la plateforme Academix ERP.",
+    description: "Administration et supervision de la plateforme Academix ERP.",
     scope: "PLATFORM",
 
     permissions: [
@@ -66,48 +64,29 @@ const ROLES = {
       // Sécurité et supervision des accès
       PERMISSIONS.AUTH_LOGIN_HISTORY_READ,
 
-      // Paiements
+      // Consultation des paiements
       PERMISSIONS.PAYMENTS_READ,
-      PERMISSIONS.PAYMENTS_CREATE,
-      PERMISSIONS.PAYMENTS_UPDATE,
-      PERMISSIONS.PAYMENTS_CANCEL,
-      PERMISSIONS.PAYMENTS_REFUND,
 
-      // Frais scolaires
+      // Consultation des frais scolaires
       PERMISSIONS.FEES_READ,
-      PERMISSIONS.FEES_CREATE,
-      PERMISSIONS.FEES_UPDATE,
-      PERMISSIONS.FEES_DELETE,
 
-      // Recettes
+      // Consultation des recettes
       PERMISSIONS.REVENUES_READ,
-      PERMISSIONS.REVENUES_CREATE,
-      PERMISSIONS.REVENUES_UPDATE,
-      PERMISSIONS.REVENUES_CANCEL,
 
-      // Dépenses
+      // Consultation des dépenses
       PERMISSIONS.EXPENSES_READ,
-      PERMISSIONS.EXPENSES_CREATE,
-      PERMISSIONS.EXPENSES_UPDATE,
-      PERMISSIONS.EXPENSES_APPROVE,
-      PERMISSIONS.EXPENSES_CANCEL,
 
-      // Caisse
+      // Consultation de la caisse
       PERMISSIONS.CASHBOXES_READ,
-      PERMISSIONS.CASHBOXES_CREATE,
-      PERMISSIONS.CASHBOXES_RECONCILE,
 
-      // Rapports
+      // Consultation des rapports
       PERMISSIONS.REPORTS_READ,
-      PERMISSIONS.REPORTS_EXPORT,
       PERMISSIONS.FINANCIAL_REPORTS_READ,
-      PERMISSIONS.FINANCIAL_REPORTS_EXPORT,
 
-      // Paramètres
+      // Consultation des paramètres
       PERMISSIONS.SETTINGS_READ,
     ],
   },
-
   // ==================================================
   // 3. ADMIN — ADMINISTRATION DE L'ÉTABLISSEMENT
   // ==================================================

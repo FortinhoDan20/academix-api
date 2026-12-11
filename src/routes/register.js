@@ -1,9 +1,16 @@
 
-const express = require('express')
-const register = require('../controllers/register')
-const { auth, authorizePermission } = require('../middleware/authMiddleware')
+const express = require('express');
+const register = require('../controllers/register');
+const {
+  auth,
+  authorizePermission
+} = require('../middleware/authMiddleware');
 
-const router = express.Router()
+const router = express.Router();
+
+// =====================================================
+// GET ALL REGISTRATIONS
+// =====================================================
 
 // Toutes les inscriptions
 router.get(
@@ -11,15 +18,31 @@ router.get(
   auth,
   authorizePermission('registrations.read'),
   register.getAllRegistrations
-)
+);
 
-// Statistiques des inscriptions
+// =====================================================
+// REGISTRATION STATISTICS
+// =====================================================
+
+// Statistiques générales des inscriptions
 router.get(
   '/stats',
   auth,
   authorizePermission('registrations.read'),
   register.getRegistrationStats
-)
+);
+
+// Statistiques comparatives des inscriptions par année scolaire
+router.get(
+  '/stats/by-year',
+  auth,
+  authorizePermission('registrations.read'),
+  register.getRegistrationStatsByYear
+);
+
+// =====================================================
+// REGISTRATIONS BY STUDENT / CLASS
+// =====================================================
 
 // Inscriptions d'un étudiant
 router.get(
@@ -27,7 +50,7 @@ router.get(
   auth,
   authorizePermission('registrations.read'),
   register.getRegistrationsByStudent
-)
+);
 
 // Inscriptions d'une classe
 router.get(
@@ -35,7 +58,11 @@ router.get(
   auth,
   authorizePermission('registrations.read'),
   register.getRegistrationsByClassGroup
-)
+);
+
+// =====================================================
+// CREATE REGISTRATION
+// =====================================================
 
 // Créer une inscription
 router.post(
@@ -43,7 +70,11 @@ router.post(
   auth,
   authorizePermission('registrations.create'),
   register.createRegistration
-)
+);
+
+// =====================================================
+// UPDATE REGISTRATION
+// =====================================================
 
 // Modifier une inscription
 router.put(
@@ -51,13 +82,23 @@ router.put(
   auth,
   authorizePermission('registrations.update'),
   register.updateRegistration
-)
+);
+
+// =====================================================
+// REGISTRATION FEES
+// =====================================================
+
+// Inscriptions dont les frais d'inscription ne sont pas payés
 router.get(
-  "/no-registration-fee-paid",
+  '/no-registration-fee-paid',
   auth,
   authorizePermission('registrations.read'),
-  register.getRegistersNoFeePaid,
+  register.getRegistersNoFeePaid
 );
+
+// =====================================================
+// REGISTRATION DETAILS
+// =====================================================
 
 // Détails d'une inscription
 router.get(
@@ -65,7 +106,11 @@ router.get(
   auth,
   authorizePermission('registrations.read'),
   register.getRegistrationById
-)
+);
+
+// =====================================================
+// REGISTRATION STATUS MANAGEMENT
+// =====================================================
 
 // Suspendre une inscription
 router.patch(
@@ -73,7 +118,7 @@ router.patch(
   auth,
   authorizePermission('registrations.suspend'),
   register.suspendRegistration
-)
+);
 
 // Réactiver une inscription
 router.patch(
@@ -81,7 +126,7 @@ router.patch(
   auth,
   authorizePermission('registrations.reactivate'),
   register.reactivateRegistration
-)
+);
 
 // Annuler une inscription
 router.patch(
@@ -89,7 +134,7 @@ router.patch(
   auth,
   authorizePermission('registrations.cancel'),
   register.cancelRegistration
-)
+);
 
 // Terminer une inscription
 router.patch(
@@ -97,9 +142,6 @@ router.patch(
   auth,
   authorizePermission('registrations.complete'),
   register.completeRegistration
-)
+);
 
-
-
-
-module.exports = router
+module.exports = router;

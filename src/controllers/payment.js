@@ -72,6 +72,38 @@ const getCurrentPayments = asyncHandler(async (req, res) => {
   });
 });
 
+
+ // =====================================================
+ // GET PAYMENT STATISTICS BY SCHOOL YEAR
+ // =====================================================
+
+const getPaymentStatsByYear = asyncHandler(async (req, res) => {
+  const schoolId = req.user?.schoolId;
+
+  if (!schoolId) {
+    return res.status(403).json({
+      success: false,
+      message: "Accès refusé : établissement non identifié.",
+    });
+  }
+
+  const { fromYear, toYear } = req.query;
+
+  const stats = await paymentService.getPaymentStatsByYear({
+    schoolId,
+    fromYear,
+    toYear,
+  });
+
+  return res.status(200).json({
+    success: true,
+    message:
+      "Statistiques comparatives des paiements récupérées avec succès.",
+    data: stats,
+  });
+});
+
+
 // =====================================================
 // GET PAYMENT DETAILS
 // =====================================================
@@ -127,5 +159,6 @@ module.exports = {
   getCurrentPayments,
   getPaymentById,
   getStudentPaymentHistory,
-  verifyReceipt
+  verifyReceipt,
+  getPaymentStatsByYear
 };

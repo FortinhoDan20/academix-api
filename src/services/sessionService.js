@@ -99,21 +99,22 @@ const getUserRoleIds = (user) => {
 
 const validateUserAndSchool = async (user) => {
   // 1. Vérifier l'existence et l'état du compte.
-
-  if (!user || !user.isActive) {
+  if (
+    !user ||
+    user.accountStatus !== "ACTIVE" ||
+    user.isActive !== true
+  ) {
     return false;
   }
 
   // 2. Vérifier les rôles attribués.
-
   const roleIds = getUserRoleIds(user);
 
   if (roleIds.length === 0) {
     return false;
   }
 
-  // 3. Charger uniquement les rôles actifs.
-
+  // 3. Charger les rôles actifs.
   const roles = await Role.find({
     _id: { $in: roleIds },
     isActive: true,
@@ -121,14 +122,12 @@ const validateUserAndSchool = async (user) => {
     .select("_id code scope isActive")
     .lean();
 
-  // Tous les rôles doivent exister et être actifs.
-
+  // Tous les rôles attribués doivent être actifs et valides.
   if (roles.length !== roleIds.length) {
     return false;
   }
 
-  // 4. Vérifier le compte PLATFORM.
-
+  // 4. Vérifier le compte de la plateforme.
   if (!user.schoolId) {
     return (
       roles.length === 1 &&
@@ -138,24 +137,32 @@ const validateUserAndSchool = async (user) => {
     );
   }
 
-  // 5. Vérifier le compte SCHOOL.
-
+  // 5. Vérifier l'établissement associé.
   const school = await School.findById(user.schoolId)
-    .select("_id isActive")
+    .select("_id status isActive")
     .lean();
 
-  if (!school || !school.isActive) {
+  if (!school) {
     return false;
   }
 
-  // 6. Tous les rôles doivent appartenir au scope SCHOOL.
+  // Un établissement doit être explicitement actif.
+  if (
+    school.status !== "ACTIVE" ||
+    school.isActive !== true
+  ) {
+    return false;
+  }
 
+  // 6. Vérifier la portée des rôles scolaires.
   return roles.every(
     (role) =>
       role.scope === "SCHOOL" &&
       SCHOOL_ROLES.includes(role.code)
   );
 };
+
+
 
 // ==========================================
 // CREATE SESSION

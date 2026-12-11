@@ -477,6 +477,39 @@ const getRegistersNoFeePaid = async (req, res) => {
   }
 };
 
+// =====================================================
+// GET REGISTRATION STATISTICS BY SCHOOL YEAR
+// =====================================================
+const getRegistrationStatsByYear = async (req, res) => {
+  try {
+    const schoolId = getSchoolId(req);
+    const { fromYear, toYear } = req.query;
+
+    if (!schoolId) {
+      return res.status(403).json({
+        message: "Accès refusé : établissement non identifié.",
+      });
+    }
+
+    const stats = await registerService.getRegistrationStatsByYear({
+      schoolId,
+      fromYear,
+      toYear,
+    });
+
+    return res.status(200).json({
+      message:
+        "Statistiques comparatives des inscriptions récupérées avec succès.",
+      data: stats,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      message:
+        error.message ||
+        "Erreur lors du calcul des statistiques comparatives.",
+    });
+  }
+};
 
 // =====================================================
 // EXPORT CONTROLLER
@@ -493,5 +526,6 @@ module.exports = {
   getRegistrationsByStudent,
   getRegistrationsByClassGroup,
   getRegistrationStats,
-  getRegistersNoFeePaid
+  getRegistersNoFeePaid,
+  getRegistrationStatsByYear
 };

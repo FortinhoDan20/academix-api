@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const Payment = require("../models/payment");
@@ -8,6 +7,7 @@ const SchoolYear = require("../models/schoolYear");
 const ClassGroup = require("../models/classGroup");
 const RevAcademix = require("../models/revAcademix");
 const RevSchool = require("../models/revSchool");
+const PlatformFeeConfig = require("../models/platformFeeConfig");
 
 const generatePaymentNumber = require("../utils/generatePaymentNumber");
 
@@ -64,7 +64,6 @@ const populatePayment = (query) =>
 // =====================================================
 // REGISTRATION CONTRIBUTION
 // =====================================================
-
 
 const getRegistrationContribution = async ({
   school,
@@ -178,8 +177,6 @@ const getRegistrationContribution = async ({
     schoolAmount,
   };
 };
-
-
 // =====================================================
 // CREATE REGISTRATION PAYMENT
 // =====================================================
@@ -222,31 +219,30 @@ const createRegistrationPayment = async ({
   }
 
   // 4. Déterminer le montant exigible et le snapshot.
-const rawExpectedAmount = Number(register.fraisInscription);
+  const rawExpectedAmount = Number(register.fraisInscription);
 
-if (
-  !Number.isFinite(rawExpectedAmount) ||
-  rawExpectedAmount <= 0
-) {
-  throw createError(
-    "Le montant des frais d'inscription enregistré est invalide.",
-    409
-  );
-}
+  if (
+    !Number.isFinite(rawExpectedAmount) ||
+    rawExpectedAmount <= 0
+  ) {
+    throw createError(
+      "Le montant des frais d'inscription enregistré est invalide.",
+      409
+    );
+  }
 
-const expectedAmount = roundMoney(rawExpectedAmount);
-  
+  const expectedAmount = roundMoney(rawExpectedAmount);
 
- const registrationSnapshot = register.registrationFeeSnapshot;
+  const registrationSnapshot = register.registrationFeeSnapshot;
 
-let contributionSnapshot;
+  let contributionSnapshot;
 
-const hasRegistrationSnapshot =
-  registrationSnapshot &&
-  registrationSnapshot.totalAmount !== undefined &&
-  registrationSnapshot.totalAmount !== null;
+  const hasRegistrationSnapshot =
+    registrationSnapshot &&
+    registrationSnapshot.totalAmount !== undefined &&
+    registrationSnapshot.totalAmount !== null;
 
-if (hasRegistrationSnapshot) {
+  if (hasRegistrationSnapshot) {
     // NOUVELLES INSCRIPTIONS : utiliser exclusivement le snapshot enregistré.
     const snapshotTotal = roundMoney(registrationSnapshot.totalAmount);
     const baseAmount = roundMoney(registrationSnapshot.baseAmount);
@@ -434,9 +430,6 @@ if (hasRegistrationSnapshot) {
 
   return payment;
 };
-
-
-
 // =====================================================
 // CREATE TUITION PAYMENT
 // =====================================================
@@ -484,7 +477,7 @@ const createTuitionPayment = async ({
     );
   }
 
- const paymentNumber = await generatePaymentNumber(schoolId, session);
+  const paymentNumber = await generatePaymentNumber(schoolId, session);
 
   const [payment] = await Payment.create(
     [
@@ -499,16 +492,16 @@ const createTuitionPayment = async ({
         paymentMode: paymentMode || null,
         month: month || null,
         tranche: tranche || null,
-       contributionSnapshot: {
-        applied: false,
-        breakdownKnown: true,
-        configId: null,
-        currency: "USD",
-        baseRegistrationFee: 0,
-        totalContribution: 0,
-        platformAmount: 0,
-        schoolAmount: 0,
-      },
+        contributionSnapshot: {
+          applied: false,
+          breakdownKnown: true,
+          configId: null,
+          currency: "USD",
+          baseRegistrationFee: 0,
+          totalContribution: 0,
+          platformAmount: 0,
+          schoolAmount: 0,
+        },
       },
     ],
     { session }
@@ -698,6 +691,114 @@ const getCurrentPayments = async ({ schoolId }) => {
     }).sort({ date: -1 })
   );
 };
+// =====================================================
+// GET PAYMENT STATISTICS BY SCHOOL YEAR
+// =====================================================
+
+const getPaymentStatsByYear = async ({
+  schoolId,
+  fromYear,
+  toYear,
+} = {}) => {
+  validateObjectId(schoolId, "schoolId");
+
+  const yearFilter = {};
+  if (fromYear) yearFilter.$gte = fromYear;
+  if (toYear) yearFilter.$lte = toYear;
+
+  // SchoolYear est global à la plateforme : on ne filtre donc pas par schoolId.
+  const years = await SchoolYear.find(
+    Object.keys(yearFilter).length > 0 ? { year: yearFilter } : {}
+  ).sort({ year: 1 });
+
+  const schoolObjectId = new mongoose.Types.ObjectId(schoolId);
+
+  const results = await Promise.all(
+    years.map(async (year) => {
+      const [paymentStats, tuitionStats] = await Promise.all([
+        Payment.aggregate([
+          {
+            $match: {
+              schoolId: schoolObjectId,
+              yearId: year._id,
+            },
+          },
+          {
+            $group: {
+              _id: "$feeType",
+              totalAmount: { $sum: "$amountPaid" },
+              count: { $sum: 1 },
+            },
+          },
+        ]),
+        Register.aggregate([
+          {
+            $match: {
+              schoolId: schoolObjectId,
+              yearId: year._id,
+            },
+          },
+          {
+            $group: {
+              _id: null,
+              totalAmount: { $sum: "$tuitionFee" },
+              collected: { $sum: "$montantPaye" },
+              remaining: { $sum: "$reste" },
+              registrations: { $sum: 1 },
+            },
+          },
+        ]),
+      ]);
+
+      const registrationPayment =
+        paymentStats.find((item) => item._id === "REGISTRATION") || {
+          totalAmount: 0,
+          count: 0,
+        };
+
+      const tuitionPayment =
+        paymentStats.find((item) => item._id === "TUITION") || {
+          totalAmount: 0,
+          count: 0,
+        };
+
+      const tuition = tuitionStats[0] || {
+        totalAmount: 0,
+        collected: 0,
+        remaining: 0,
+        registrations: 0,
+      };
+
+      const registrationAmount = roundMoney(registrationPayment.totalAmount);
+      const tuitionPaymentAmount = roundMoney(tuitionPayment.totalAmount);
+
+      return {
+        yearId: year._id,
+        year: year.year,
+        registrationPayments: {
+          count: registrationPayment.count,
+          amount: registrationAmount,
+        },
+        tuitionPayments: {
+          count: tuitionPayment.count,
+          amount: tuitionPaymentAmount,
+        },
+        totalPayments: {
+          count: registrationPayment.count + tuitionPayment.count,
+          amount: roundMoney(registrationAmount + tuitionPaymentAmount),
+        },
+        tuition: {
+          registrations: tuition.registrations,
+          totalAmount: roundMoney(tuition.totalAmount),
+          collected: roundMoney(tuition.collected),
+          remaining: roundMoney(tuition.remaining),
+        },
+      };
+    })
+  );
+
+  return results;
+};
 
 // =====================================================
 // GET PAYMENT BY ID
@@ -818,6 +919,7 @@ module.exports = {
   createPayment,
   getAllPayments,
   getCurrentPayments,
+  getPaymentStatsByYear,
   getPaymentById,
   getStudentPaymentHistory,
   verifyPayment

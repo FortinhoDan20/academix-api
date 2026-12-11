@@ -7,6 +7,7 @@ const {
   createPayment,
   getAllPayments,
   getCurrentPayments,
+  getPaymentStatsByYear,
   getPaymentById,
   getStudentPaymentHistory,
   verifyReceipt,
@@ -35,6 +36,17 @@ router.get(
   auth,
   authorizePermission("payments.read"),
   getAllPayments
+);
+
+// =====================================================
+// PAYMENT STATISTICS BY SCHOOL YEAR
+// =====================================================
+
+router.get(
+  "/stats/by-year",
+  auth,
+  authorizePermission("payments.read"),
+  getPaymentStatsByYear
 );
 
 router.get(

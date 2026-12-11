@@ -1163,6 +1163,7 @@ const updateSchool = async (schoolId, data, req) => {
 // UPDATE SCHOOL STATUS
 // ==========================================
 
+
 const updateSchoolStatus = async (schoolId, isActive, req) => {
   const permission = isActive
     ? "platform.schools.activate"
@@ -1172,21 +1173,17 @@ const updateSchoolStatus = async (schoolId, isActive, req) => {
 
   if (!mongoose.Types.ObjectId.isValid(schoolId)) {
     const error = new Error("L'identifiant de l'établissement est invalide.");
-
     error.statusCode = 400;
     error.code = "INVALID_SCHOOL_ID";
-
     throw error;
   }
 
   if (typeof isActive !== "boolean") {
     const error = new Error(
-      "Le statut de l'établissement doit être un booléen.",
+      "Le statut de l'établissement doit être un booléen."
     );
-
     error.statusCode = 400;
     error.code = "INVALID_SCHOOL_STATUS";
-
     throw error;
   }
 
@@ -1200,36 +1197,54 @@ const updateSchoolStatus = async (schoolId, isActive, req) => {
 
       if (!school) {
         const error = new Error("Établissement introuvable.");
-
         error.statusCode = 404;
         error.code = "SCHOOL_NOT_FOUND";
-
         throw error;
       }
 
-      if (school.isActive === isActive) {
+      const targetStatus = isActive ? "ACTIVE" : "INACTIVE";
+
+      if (
+        school.status === targetStatus &&
+        school.isActive === isActive
+      ) {
         const error = new Error(
           isActive
             ? "Cet établissement est déjà actif."
-            : "Cet établissement est déjà désactivé.",
+            : "Cet établissement est déjà désactivé."
         );
 
         error.statusCode = 409;
         error.code = "SCHOOL_STATUS_UNCHANGED";
-
         throw error;
       }
 
-      const previousStatus = school.isActive;
+      // Un établissement doit être initialisé avant activation.
+      if (isActive && !school.isInitialized) {
+        const error = new Error(
+          "L'établissement doit être initialisé avant son activation."
+        );
+
+        error.statusCode = 400;
+        error.code = "SCHOOL_NOT_INITIALIZED";
+        throw error;
+      }
+
+      const previousStatus = school.status;
       const now = new Date();
 
-      school.isActive = isActive;
+      // Le statut est la source de vérité.
+      // Le modèle School synchronisera automatiquement isActive.
+      school.status = targetStatus;
       school.updatedBy = req.user.id;
 
-      // Traçabilité de l'activation et de la désactivation
       if (isActive) {
         school.activatedAt = now;
         school.activatedBy = req.user.id;
+
+        school.disabledAt = null;
+        school.disabledBy = null;
+        school.disabledReason = null;
       } else {
         school.disabledAt = now;
         school.disabledBy = req.user.id;
@@ -1237,12 +1252,11 @@ const updateSchoolStatus = async (schoolId, isActive, req) => {
 
       await school.save({ session });
 
-      // Révocation des sessions de l'établissement désactivé
+      // Révoquer toutes les sessions de l'établissement.
       if (!isActive) {
         await revokeAllSchoolSessions(school._id, session);
       }
 
-      // Journal d'audit
       await createAuditLog({
         req,
         module: "SCHOOLS",
@@ -1255,7 +1269,7 @@ const updateSchoolStatus = async (schoolId, isActive, req) => {
         metadata: {
           schoolName: school.schoolName,
           previousStatus,
-          newStatus: isActive,
+          newStatus: school.status,
         },
         session,
       });
@@ -1263,6 +1277,7 @@ const updateSchoolStatus = async (schoolId, isActive, req) => {
       result = {
         id: school._id,
         schoolName: school.schoolName,
+        status: school.status,
         isActive: school.isActive,
         activatedAt: school.activatedAt,
         activatedBy: school.activatedBy,
@@ -1276,6 +1291,7 @@ const updateSchoolStatus = async (schoolId, isActive, req) => {
     await session.endSession();
   }
 };
+
 
 // ==========================================
 // EXPORTS

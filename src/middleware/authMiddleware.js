@@ -1,4 +1,3 @@
-
 const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 const asyncHandler = require("express-async-handler");
@@ -14,20 +13,13 @@ const UserSession = require("../models/userSession");
 
 const PLATFORM_ROLES = ["SUPER_ADMIN"];
 
-const SCHOOL_ROLES = [
-  "PROMOTER",
-  "ADMIN",
-  "MANAGER",
-  "SECRETAIRE",
-  "CAISSIER",
-];
+const SCHOOL_ROLES = ["PROMOTER", "ADMIN", "MANAGER", "SECRETAIRE", "CAISSIER"];
 
 // ==========================================
 // AUTHENTICATION
 // ==========================================
 
 const auth = asyncHandler(async (req, res, next) => {
-
   // ========================================
   // 1. VÉRIFIER L'EN-TÊTE AUTHORIZATION
   // ========================================
@@ -43,9 +35,7 @@ const auth = asyncHandler(async (req, res, next) => {
   }
 
   if (!process.env.JWT_SECRET) {
-    throw new Error(
-      "JWT_SECRET manquant dans les variables d'environnement."
-    );
+    throw new Error("JWT_SECRET manquant dans les variables d'environnement.");
   }
 
   const token = authHeader.slice(7).trim();
@@ -88,12 +78,7 @@ const auth = asyncHandler(async (req, res, next) => {
 
   // Vérifier la structure du payload JWT.
 
-  if (
-    !decoded ||
-    typeof decoded !== "object" ||
-    !decoded.id ||
-    !decoded.sid
-  ) {
+  if (!decoded || typeof decoded !== "object" || !decoded.id || !decoded.sid) {
     return res.status(401).json({
       success: false,
       code: "INVALID_TOKEN_PAYLOAD",
@@ -132,11 +117,11 @@ const auth = asyncHandler(async (req, res, next) => {
   // 4. VÉRIFIER LE COMPTE
   // ========================================
 
-  if (!user.isActive) {
+  if (user.accountStatus !== "ACTIVE" || user.isActive !== true) {
     return res.status(403).json({
       success: false,
       code: "ACCOUNT_DISABLED",
-      message: "Compte désactivé.",
+      message: "Votre compte est en attente d'activation ou désactivé.",
     });
   }
 
@@ -158,27 +143,25 @@ const auth = asyncHandler(async (req, res, next) => {
     return res.status(401).json({
       success: false,
       code: "SESSION_INVALID",
-      message:
-        "Session expirée ou révoquée. Veuillez vous reconnecter.",
+      message: "Session expirée ou révoquée. Veuillez vous reconnecter.",
     });
   }
+
 
   // ========================================
   // 6. RÉCUPÉRER LES IDENTIFIANTS DES RÔLES
   // ========================================
 
-  let assignedRoleIds = [];
+  const assignedRoleIds = Array.isArray(user.roleIds)
+    ? user.roleIds
+    : [];
 
-  if (Array.isArray(user.roleIds) && user.roleIds.length > 0) {
-    assignedRoleIds = user.roleIds;
-  } else if (user.roleId) {
-    assignedRoleIds = [user.roleId];
+  if (user.roleId) {
+    assignedRoleIds.push(user.roleId);
   }
 
   const uniqueRoleIds = [
-    ...new Set(
-      assignedRoleIds.map((id) => String(id))
-    ),
+    ...new Set(assignedRoleIds.map((id) => String(id))),
   ];
 
   if (uniqueRoleIds.length === 0) {
@@ -189,6 +172,18 @@ const auth = asyncHandler(async (req, res, next) => {
     });
   }
 
+  if (
+    !user.roleId ||
+    !uniqueRoleIds.includes(String(user.roleId))
+  ) {
+    return res.status(403).json({
+      success: false,
+      code: "ROLE_ASSIGNMENT_INCONSISTENT",
+      message: "Le rôle principal doit appartenir aux rôles attribués.",
+    });
+  }
+
+
   // ========================================
   // 7. VÉRIFIER LA COHÉRENCE DES RÔLES
   // ========================================
@@ -196,16 +191,12 @@ const auth = asyncHandler(async (req, res, next) => {
   if (
     Array.isArray(user.roleIds) &&
     user.roleIds.length > 0 &&
-    (
-      !user.roleId ||
-      !uniqueRoleIds.includes(String(user.roleId))
-    )
+    (!user.roleId || !uniqueRoleIds.includes(String(user.roleId)))
   ) {
     return res.status(403).json({
       success: false,
       code: "ROLE_ASSIGNMENT_INCONSISTENT",
-      message:
-        "Le rôle principal doit appartenir aux rôles attribués.",
+      message: "Le rôle principal doit appartenir aux rôles attribués.",
     });
   }
 
@@ -222,8 +213,7 @@ const auth = asyncHandler(async (req, res, next) => {
     return res.status(403).json({
       success: false,
       code: "ROLE_INVALID",
-      message:
-        "Un ou plusieurs rôles sont introuvables ou désactivés.",
+      message: "Un ou plusieurs rôles sont introuvables ou désactivés.",
     });
   }
 
@@ -231,16 +221,13 @@ const auth = asyncHandler(async (req, res, next) => {
   // 9. VALIDER LES PORTÉES
   // ========================================
 
-  const scopes = [
-    ...new Set(roles.map((role) => role.scope)),
-  ];
+  const scopes = [...new Set(roles.map((role) => role.scope))];
 
   if (scopes.length !== 1) {
     return res.status(403).json({
       success: false,
       code: "ROLE_SCOPE_MISMATCH",
-      message:
-        "Impossible de mélanger les rôles PLATFORM et SCHOOL.",
+      message: "Impossible de mélanger les rôles PLATFORM et SCHOOL.",
     });
   }
 
@@ -253,92 +240,74 @@ const auth = asyncHandler(async (req, res, next) => {
   // ========================================
 
   if (scope === "PLATFORM") {
-
     const validPlatformRoles = roles.every(
-      (role) =>
-        PLATFORM_ROLES.includes(role.code) &&
-        role.scope === "PLATFORM"
+      (role) => PLATFORM_ROLES.includes(role.code) && role.scope === "PLATFORM",
     );
 
-    if (
-      !validPlatformRoles ||
-      roles.length !== 1 ||
-      user.schoolId
-    ) {
+    if (!validPlatformRoles || roles.length !== 1 || user.schoolId) {
       return res.status(403).json({
         success: false,
         code: "PLATFORM_ROLE_INVALID",
-        message:
-          "Configuration du rôle plateforme invalide.",
+        message: "Configuration du rôle plateforme invalide.",
       });
     }
-
   }
 
   // ========================================
   // 11. VALIDATION SCHOOL
   // ========================================
-
   else if (scope === "SCHOOL") {
-
     const validSchoolRoles = roles.every(
-      (role) =>
-        SCHOOL_ROLES.includes(role.code) &&
-        role.scope === "SCHOOL"
+      (role) => SCHOOL_ROLES.includes(role.code) && role.scope === "SCHOOL",
     );
 
     if (!validSchoolRoles || !user.schoolId) {
       return res.status(403).json({
         success: false,
         code: "SCHOOL_ROLE_INVALID",
-        message:
-          "Configuration des rôles de l'établissement invalide.",
+        message: "Configuration des rôles de l'établissement invalide.",
       });
     }
 
-    const school = await School.findById(user.schoolId)
-      .select("_id isActive")
-      .lean();
+const school = await School.findById(user.schoolId)
+  .select("_id status isActive")
+  .lean();
 
-    if (!school) {
-      return res.status(404).json({
-        success: false,
-        code: "SCHOOL_NOT_FOUND",
-        message: "Établissement introuvable.",
-      });
-    }
+if (!school) {
+  return res.status(404).json({
+    success: false,
+    code: "SCHOOL_NOT_FOUND",
+    message: "Établissement introuvable.",
+  });
+}
 
-    if (!school.isActive) {
-      return res.status(403).json({
-        success: false,
-        code: "SCHOOL_DISABLED",
-        message: "Établissement désactivé.",
-      });
-    }
-
+if (
+  school.status !== "ACTIVE" ||
+  school.isActive !== true
+) {
+  return res.status(403).json({
+    success: false,
+    code: "SCHOOL_DISABLED",
+    message: "Votre établissement est inactif ou n'est pas encore activé.",
+  });
+}
   } else {
-
     return res.status(403).json({
       success: false,
       code: "ROLE_SCOPE_INVALID",
       message: "Portée des rôles invalide.",
     });
-
   }
 
   // ========================================
   // 12. VALIDATION DES RÈGLES DE CUMUL
   // ========================================
 
-  if (
-    roleCodes.includes("SUPER_ADMIN") &&
-    roles.length !== 1
-  ) {
+  if (roleCodes.includes("SUPER_ADMIN") && roles.length !== 1) {
     return res.status(403).json({
       success: false,
       code: "SUPER_ADMIN_ROLE_CONFLICT",
-      message:
-        "SUPER_ADMIN ne peut pas être associé à un autre rôle.",
+      message: "SUPER_ADMIN ne peut pas être associé à un autre rôle.",
     });
   }
 
@@ -347,62 +316,47 @@ const auth = asyncHandler(async (req, res, next) => {
   // ========================================
 
   for (const role of roles) {
-
     if (
       !Array.isArray(role.permissions) ||
       role.permissions.some(
-        (permission) =>
-          typeof permission !== "string" ||
-          !permission.trim()
+        (permission) => typeof permission !== "string" || !permission.trim(),
       )
     ) {
       return res.status(403).json({
         success: false,
         code: "ROLE_PERMISSIONS_INVALID",
-        message:
-          `Configuration des permissions invalide pour le rôle ${role.code}.`,
+        message: `Configuration des permissions invalide pour le rôle ${role.code}.`,
       });
     }
 
-    if (
-      new Set(role.permissions).size !==
-      role.permissions.length
-    ) {
+    if (new Set(role.permissions).size !== role.permissions.length) {
       return res.status(403).json({
         success: false,
         code: "ROLE_PERMISSIONS_DUPLICATED",
-        message:
-          `Permissions dupliquées pour le rôle ${role.code}.`,
+        message: `Permissions dupliquées pour le rôle ${role.code}.`,
       });
     }
-
   }
 
   // ========================================
   // 14. FUSION DES PERMISSIONS
   // ========================================
 
-  const permissions = [
-    ...new Set(
-      roles.flatMap((role) => role.permissions)
-    ),
-  ];
+  const permissions = [...new Set(roles.flatMap((role) => role.permissions))];
 
   // ========================================
   // 15. IDENTIFIER LE RÔLE PRINCIPAL
   // ========================================
 
   const primaryRole = roles.find(
-    (role) =>
-      String(role._id) === String(user.roleId)
+    (role) => String(role._id) === String(user.roleId),
   );
 
   if (!primaryRole) {
     return res.status(403).json({
       success: false,
       code: "PRIMARY_ROLE_INVALID",
-      message:
-        "Impossible de déterminer le rôle principal.",
+      message: "Impossible de déterminer le rôle principal.",
     });
   }
 
@@ -452,9 +406,7 @@ const auth = asyncHandler(async (req, res, next) => {
 // ==========================================
 
 const authorizePermission = (...permissions) => {
-
   return (req, res, next) => {
-
     if (!req.user) {
       return res.status(401).json({
         success: false,
@@ -466,36 +418,30 @@ const authorizePermission = (...permissions) => {
     if (
       permissions.length === 0 ||
       !permissions.every(
-        (permission) =>
-          typeof permission === "string" &&
-          permission.trim()
+        (permission) => typeof permission === "string" && permission.trim(),
       )
     ) {
       return res.status(500).json({
         success: false,
         code: "INVALID_PERMISSION_CONFIGURATION",
-        message:
-          "Configuration des permissions de la route invalide.",
+        message: "Configuration des permissions de la route invalide.",
       });
     }
 
-    const hasPermission = permissions.every(
-      (permission) =>
-        req.user.permissions.includes(permission)
+    const hasPermission = permissions.every((permission) =>
+      req.user.permissions.includes(permission),
     );
 
     if (!hasPermission) {
       return res.status(403).json({
         success: false,
         code: "INSUFFICIENT_PERMISSIONS",
-        message:
-          "Vous ne possédez pas les permissions nécessaires.",
+        message: "Vous ne possédez pas les permissions nécessaires.",
       });
     }
 
     return next();
   };
-
 };
 
 // ==========================================
@@ -503,7 +449,6 @@ const authorizePermission = (...permissions) => {
 // ==========================================
 
 const requirePasswordChange = (req, res, next) => {
-
   if (!req.user) {
     return res.status(401).json({
       success: false,
@@ -516,8 +461,7 @@ const requirePasswordChange = (req, res, next) => {
     return res.status(403).json({
       success: false,
       code: "PASSWORD_CHANGE_REQUIRED",
-      message:
-        "Vous devez modifier votre mot de passe avant de continuer.",
+      message: "Vous devez modifier votre mot de passe avant de continuer.",
     });
   }
 
@@ -529,13 +473,9 @@ const requirePasswordChange = (req, res, next) => {
 // ==========================================
 
 const authorize = (...roles) => {
-
-  const allowedRoles = roles.map(
-    (role) => role.toUpperCase()
-  );
+  const allowedRoles = roles.map((role) => role.toUpperCase());
 
   return (req, res, next) => {
-
     if (!req.user || !req.user.roleCodes) {
       return res.status(401).json({
         success: false,
@@ -544,9 +484,8 @@ const authorize = (...roles) => {
       });
     }
 
-    const hasRole = req.user.roleCodes.some(
-      (roleCode) =>
-        allowedRoles.includes(roleCode)
+    const hasRole = req.user.roleCodes.some((roleCode) =>
+      allowedRoles.includes(roleCode),
     );
 
     if (!hasRole) {
@@ -559,7 +498,6 @@ const authorize = (...roles) => {
 
     return next();
   };
-
 };
 
 // ==========================================
