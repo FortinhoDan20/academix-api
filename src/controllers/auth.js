@@ -25,25 +25,32 @@ const { createAuditLog } = require("../services/auditService");
 const {
   activateAccount: activateUserAccount,
 } = require("../services/userActivationService");
+
 // ==========================================
 // CONFIGURATION
 // ==========================================
 
 const REFRESH_TOKEN_COOKIE = "academix_refresh_token";
 
-const REFRESH_TOKEN_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
-
 // ==========================================
 // REFRESH COOKIE CONFIGURATION
 // ==========================================
 
-const getRefreshCookieOptions = () => ({
-  httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: "lax",
-  path: "/api/auth",
-  maxAge: REFRESH_TOKEN_MAX_AGE,
-});
+const getRefreshCookieOptions = (expiresIn) => {
+  if (!Number.isInteger(expiresIn) || expiresIn <= 0) {
+    throw new Error(
+      "Durée de validité du Refresh Token invalide."
+    );
+  }
+
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/api/auth",
+    maxAge: expiresIn * 1000,
+  };
+};
 
 const clearRefreshCookie = (res) => {
   res.clearCookie(REFRESH_TOKEN_COOKIE, {
@@ -70,7 +77,6 @@ const writeAuditLogSafely = async (data) => {
     );
   }
 };
-
 // ==========================================
 // LOGIN
 // ==========================================
@@ -88,7 +94,7 @@ const loginUser = asyncHandler(async (req, res) => {
     res.cookie(
       REFRESH_TOKEN_COOKIE,
       result.refreshToken,
-      getRefreshCookieOptions(),
+      getRefreshCookieOptions(result.expiresIn)
     );
 
     return res.status(200).json({
@@ -105,20 +111,31 @@ const loginUser = asyncHandler(async (req, res) => {
       mustChangePassword: result.mustChangePassword,
       user: result.user,
     });
+
   } catch (error) {
     console.error("========== LOGIN ERROR ==========");
     console.error("Message :", error.message);
     console.error("Code :", error.code);
-    console.error("Stack :", error.stack);
     console.error("=================================");
+
+    const safeAuthCodes = [
+      "MISSING_CREDENTIALS",
+      "INVALID_CREDENTIALS",
+      "ACCOUNT_LOCKED",
+      "ACCOUNT_NOT_ACTIVATED",
+      "ACCOUNT_DISABLED",
+      "ROLE_NOT_ASSIGNED",
+    ];
+
+    const isSafeAuthError = safeAuthCodes.includes(error.code);
 
     return res.status(error.statusCode || 500).json({
       success: false,
       code: error.code || "LOGIN_ERROR",
       message:
-        process.env.NODE_ENV === "production"
-          ? "Erreur serveur lors de la connexion."
-          : error.message,
+        isSafeAuthError || process.env.NODE_ENV !== "production"
+          ? error.message
+          : "Erreur serveur lors de la connexion.",
     });
   }
 });
@@ -139,7 +156,7 @@ const refreshToken = asyncHandler(async (req, res) => {
     res.cookie(
       REFRESH_TOKEN_COOKIE,
       result.refreshToken,
-      getRefreshCookieOptions(),
+      getRefreshCookieOptions(result.expiresIn)
     );
 
     return res.status(200).json({
@@ -152,6 +169,7 @@ const refreshToken = asyncHandler(async (req, res) => {
       mustChangePassword: result.mustChangePassword,
       user: result.user,
     });
+
   } catch (error) {
     // Ne supprimer le cookie que lorsque le token
     // est effectivement invalide ou inutilisable.
@@ -170,7 +188,6 @@ const refreshToken = asyncHandler(async (req, res) => {
     });
   }
 });
-
 // ==========================================
 // LOGOUT
 // ==========================================
@@ -203,6 +220,7 @@ const logoutUser = asyncHandler(async (req, res) => {
       code: "LOGOUT_SUCCESS",
       message: "Déconnexion réussie.",
     });
+
   } catch (error) {
     return res.status(500).json({
       success: false,
@@ -252,7 +270,7 @@ const changePassword = asyncHandler(async (req, res) => {
 
   const isCurrentPasswordValid = await comparePassword(
     currentPassword,
-    user.password,
+    user.password
   );
 
   if (!isCurrentPasswordValid) {
@@ -281,7 +299,10 @@ const changePassword = asyncHandler(async (req, res) => {
   // 4. INTERDIRE LA RÉUTILISATION
   // ========================================
 
-  const isSamePassword = await comparePassword(newPassword, user.password);
+  const isSamePassword = await comparePassword(
+    newPassword,
+    user.password
+  );
 
   if (isSamePassword) {
     return res.status(400).json({
@@ -300,11 +321,6 @@ const changePassword = asyncHandler(async (req, res) => {
   // ========================================
   // 6. RÉVOQUER LES ANCIENNES SESSIONS
   // ========================================
-
-  // On révoque d'abord les sessions.
-  // Ainsi, même si la sauvegarde du mot de passe
-  // échoue ensuite, les anciennes sessions ne restent
-  // pas actives.
 
   await revokeAllUserSessions(user._id);
 
@@ -343,7 +359,6 @@ const changePassword = asyncHandler(async (req, res) => {
     message: "Mot de passe modifié avec succès. Veuillez vous reconnecter.",
   });
 });
-
 // ==========================================
 // CURRENT USER
 // ==========================================
@@ -501,7 +516,9 @@ const getLoginHistory = asyncHandler(async (req, res) => {
   const requestedLimit = Number(req.query.limit);
 
   const page =
-    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+    Number.isInteger(requestedPage) && requestedPage > 0
+      ? requestedPage
+      : 1;
 
   const limit =
     Number.isInteger(requestedLimit) && requestedLimit > 0
@@ -561,6 +578,7 @@ const activateAccount = asyncHandler(async (req, res) => {
 
     // Journaliser l'activation sans bloquer
     // une opération déjà réussie.
+
     await writeAuditLogSafely({
       req,
       actorId: result.userId,
@@ -577,9 +595,11 @@ const activateAccount = asyncHandler(async (req, res) => {
       code: "ACCOUNT_ACTIVATED",
       message: result.message,
     });
+
   } catch (error) {
     // Ces erreurs correspondent aux données fournies
     // par l'utilisateur ou à un lien non utilisable.
+
     const clientErrorMessages = [
       "Le jeton d'activation est invalide.",
       "Le mot de passe et sa confirmation sont obligatoires.",
@@ -601,6 +621,7 @@ const activateAccount = asyncHandler(async (req, res) => {
     }
 
     // Ne jamais journaliser le jeton ou le mot de passe.
+
     console.error(
       "Erreur interne lors de l'activation du compte :",
       error.message,

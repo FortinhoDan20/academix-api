@@ -11,7 +11,7 @@ const Role = require("../models/role");
 // CONFIGURATION
 // ==========================================
 
-const REFRESH_TOKEN_DAYS = 7;
+const TIME_ZONE = "Africa/Lubumbashi";
 
 const PLATFORM_ROLES = ["SUPER_ADMIN"];
 
@@ -38,10 +38,63 @@ const hashRefreshToken = (token) => {
     .digest("hex");
 };
 
+// ==========================================
+// SESSION EXPIRATION
+// ==========================================
+
+// Retourne 23h59min59s de la journée locale.
+// Fuseau horaire : Africa/Lubumbashi (UTC+2).
+
 const getExpirationDate = () => {
-  return new Date(
-    Date.now() + REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000
+  const now = new Date();
+
+  const formatter = new Intl.DateTimeFormat("en-GB", {
+    timeZone: TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+
+  const getParts = (date) =>
+    Object.fromEntries(
+      formatter
+        .formatToParts(date)
+        .filter((part) => part.type !== "literal")
+        .map((part) => [part.type, Number(part.value)])
+    );
+
+  const parts = getParts(now);
+
+  // Minuit du jour suivant, exprimé provisoirement en UTC.
+  const nextMidnightUTC = Date.UTC(
+    parts.year,
+    parts.month - 1,
+    parts.day + 1,
+    0,
+    0,
+    0
   );
+
+  // Déterminer le décalage horaire du fuseau.
+  const approximateDate = new Date(nextMidnightUTC);
+  const offsetParts = getParts(approximateDate);
+
+  const offsetUTC =
+    Date.UTC(
+      offsetParts.year,
+      offsetParts.month - 1,
+      offsetParts.day,
+      offsetParts.hour,
+      offsetParts.minute,
+      offsetParts.second
+    ) - approximateDate.getTime();
+
+  // Retourner la dernière milliseconde avant minuit local.
+  return new Date(nextMidnightUTC - offsetUTC - 1);
 };
 
 // ==========================================
@@ -99,6 +152,7 @@ const getUserRoleIds = (user) => {
 
 const validateUserAndSchool = async (user) => {
   // 1. Vérifier l'existence et l'état du compte.
+
   if (
     !user ||
     user.accountStatus !== "ACTIVE" ||
@@ -108,6 +162,7 @@ const validateUserAndSchool = async (user) => {
   }
 
   // 2. Vérifier les rôles attribués.
+
   const roleIds = getUserRoleIds(user);
 
   if (roleIds.length === 0) {
@@ -115,6 +170,7 @@ const validateUserAndSchool = async (user) => {
   }
 
   // 3. Charger les rôles actifs.
+
   const roles = await Role.find({
     _id: { $in: roleIds },
     isActive: true,
@@ -123,11 +179,13 @@ const validateUserAndSchool = async (user) => {
     .lean();
 
   // Tous les rôles attribués doivent être actifs et valides.
+
   if (roles.length !== roleIds.length) {
     return false;
   }
 
   // 4. Vérifier le compte de la plateforme.
+
   if (!user.schoolId) {
     return (
       roles.length === 1 &&
@@ -138,6 +196,7 @@ const validateUserAndSchool = async (user) => {
   }
 
   // 5. Vérifier l'établissement associé.
+
   const school = await School.findById(user.schoolId)
     .select("_id status isActive")
     .lean();
@@ -147,6 +206,7 @@ const validateUserAndSchool = async (user) => {
   }
 
   // Un établissement doit être explicitement actif.
+
   if (
     school.status !== "ACTIVE" ||
     school.isActive !== true
@@ -155,14 +215,13 @@ const validateUserAndSchool = async (user) => {
   }
 
   // 6. Vérifier la portée des rôles scolaires.
+
   return roles.every(
     (role) =>
       role.scope === "SCHOOL" &&
       SCHOOL_ROLES.includes(role.code)
   );
 };
-
-
 
 // ==========================================
 // CREATE SESSION
@@ -373,6 +432,7 @@ const rotateSession = async (refreshToken, req) => {
       }
 
       // 9. Créer la nouvelle session.
+      // Elle expire également à 23h59min59s.
 
       const [newSession] = await UserSession.create(
         [

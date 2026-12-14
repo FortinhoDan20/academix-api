@@ -12,6 +12,7 @@ const {
   getAllUsers,
   getUsers,
   getUserById,
+  getMyProfile,
   updateUser,
   toggleUserStatus,
 } = require("../controllers/user");
@@ -46,6 +47,8 @@ router.post(
 // CONSULTATION DES UTILISATEURS
 // ==========================================
 
+// Consultation de tous les utilisateurs de la plateforme
+// SUPER_ADMIN
 router.get(
   "/all-users",
   auth,
@@ -53,12 +56,29 @@ router.get(
   getAllUsers
 );
 
+// Consultation des utilisateurs de l'établissement
+// ADMIN
 router.get(
   "/school-users",
   auth,
   authorizePermission("users.read"),
   getUsers
 );
+
+// ==========================================
+// PROFIL DE L'UTILISATEUR CONNECTÉ
+// Tous les utilisateurs authentifiés
+// ==========================================
+
+router.get(
+  "/me",
+  auth,
+  getMyProfile
+);
+
+// ==========================================
+// CONSULTATION D'UN UTILISATEUR PAR SON ID
+// ==========================================
 
 router.get(
   "/:id",
@@ -67,7 +87,8 @@ router.get(
 );
 
 // ==========================================
-// MODIFICATION
+// MODIFICATION DES UTILISATEURS
+// ADMIN autorisé
 // ==========================================
 
 router.patch(

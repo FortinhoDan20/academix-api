@@ -574,6 +574,86 @@ const getUserById = asyncHandler(async (req, res) => {
 });
 
 // ==========================================
+// PROFIL DE L'UTILISATEUR CONNECTÉ
+// ==========================================
+
+const getMyProfile = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user.id)
+    .select(
+      [
+        "_id",
+        "name",
+        "email",
+        "nomUtilisateur",
+        "preferredLanguage",
+        "role",
+        "roleId",
+        "accountStatus",
+        "isActive",
+        "isPrimaryAdmin",
+        "isPrimaryPromoter",
+        "mustChangePassword",
+        "emailVerifiedAt",
+        "lastLogin",
+        "createdAt",
+        "updatedAt",
+        "schoolId",
+      ].join(" ")
+    )
+    .populate("roleId", "name code scope")
+    .populate("schoolId", "SchoolName name address phone")
+    .lean();
+
+  if (!user) {
+    return res.status(404).json({
+      success: false,
+      code: "USER_NOT_FOUND",
+      message: "Utilisateur connecté introuvable.",
+    });
+  }
+
+  return res.status(200).json({
+    success: true,
+    code: "MY_PROFILE_RETRIEVED",
+    data: {
+      id: user._id,
+      name: user.name,
+      email: user.email,
+      nomUtilisateur: user.nomUtilisateur,
+      preferredLanguage: user.preferredLanguage,
+
+      role: user.roleId || {
+        code: String(user.role || "").toUpperCase(),
+      },
+
+      accountStatus: user.accountStatus,
+      isActive: user.isActive,
+
+      isPrimaryAdmin: user.isPrimaryAdmin,
+      isPrimaryPromoter: user.isPrimaryPromoter,
+
+      mustChangePassword: user.mustChangePassword,
+      emailVerifiedAt: user.emailVerifiedAt,
+      lastLogin: user.lastLogin,
+
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+
+      school: user.schoolId
+        ? {
+            id: user.schoolId._id,
+            name:
+              user.schoolId.SchoolName ||
+              user.schoolId.name,
+            address: user.schoolId.address,
+            phone: user.schoolId.phone,
+          }
+        : null,
+    },
+  });
+});
+
+// ==========================================
 // 6. MODIFIER UN UTILISATEUR
 // ==========================================
 
@@ -809,6 +889,8 @@ const toggleUserStatus = asyncHandler(async (req, res) => {
   });
 });
 
+
+
 // ==========================================
 // EXPORTS
 // ==========================================
@@ -819,6 +901,7 @@ module.exports = {
   getAllUsers,
   getUsers,
   getUserById,
+  getMyProfile,
   updateUser,
   toggleUserStatus,
 };

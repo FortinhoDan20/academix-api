@@ -1,4 +1,3 @@
-
 const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 
@@ -27,9 +26,6 @@ const LOCK_TIME = Number(
   process.env.LOCK_TIME || 15 * 60 * 1000
 );
 
-const ACCESS_TOKEN_EXPIRES_IN =
-  process.env.JWT_ACCESS_EXPIRES_IN || "15m";
-
 if (
   !Number.isInteger(MAX_LOGIN_ATTEMPTS) ||
   MAX_LOGIN_ATTEMPTS < 1
@@ -53,12 +49,38 @@ const createError = (message, statusCode = 401, code = null) => {
 };
 
 // ==========================================
+// SESSION REMAINING TIME
+// ==========================================
+
+const getSessionRemainingSeconds = (session) => {
+  const expiresAt = new Date(session?.expiresAt).getTime();
+
+  if (!Number.isFinite(expiresAt)) {
+    throw new Error(
+      "Date d'expiration de session invalide."
+    );
+  }
+
+  const remainingSeconds = Math.floor(
+    (expiresAt - Date.now()) / 1000
+  );
+
+  if (remainingSeconds <= 0) {
+    throw createError(
+      "Votre session a expiré. Veuillez vous reconnecter.",
+      401,
+      "SESSION_EXPIRED"
+    );
+  }
+
+  return remainingSeconds;
+};
+
+// ==========================================
 // REQUEST INFORMATION
 // ==========================================
 
 const getRequestInfo = (req) => ({
-  // req.ip respecte la configuration trust proxy d'Express.
-  // Ne pas lire directement X-Forwarded-For ici.
   ip: req.ip || req.socket?.remoteAddress || null,
   userAgent: req.headers["user-agent"] || null,
 });
@@ -118,7 +140,6 @@ const getUserRoleIds = (user) => {
 
   return roleIds;
 };
-
 // ==========================================
 // VALIDATE USER ROLES AND SCHOOL
 // ==========================================
@@ -143,6 +164,7 @@ const validateUserAccess = async (user) => {
   }
 
   // Vérifier la cohérence entre roleId et roleIds.
+
   if (
     Array.isArray(user.roleIds) &&
     user.roleIds.length > 0 &&
@@ -159,6 +181,7 @@ const validateUserAccess = async (user) => {
   }
 
   // Charger tous les rôles actifs.
+
   const roles = await Role.find({
     _id: { $in: roleIds },
     isActive: true,
@@ -173,6 +196,7 @@ const validateUserAccess = async (user) => {
   }
 
   // Vérifier les portées.
+
   const scopes = [...new Set(roles.map((role) => role.scope))];
 
   if (scopes.length !== 1) {
@@ -186,6 +210,7 @@ const validateUserAccess = async (user) => {
   const scope = scopes[0];
 
   // Vérifier la configuration des permissions.
+
   for (const role of roles) {
     if (
       !Array.isArray(role.permissions) ||
@@ -318,15 +343,27 @@ const validateUserAccess = async (user) => {
     scope,
   };
 };
-
 // ==========================================
 // GENERATE ACCESS TOKEN
 // ==========================================
 
-const generateAccessToken = ({ user, primaryRole, session }) => {
+const generateAccessToken = ({
+  user,
+  primaryRole,
+  session,
+  expiresIn,
+}) => {
   if (!process.env.JWT_SECRET) {
     throw new Error(
       "JWT_SECRET manquant dans les variables d'environnement."
+    );
+  }
+
+  if (!Number.isInteger(expiresIn) || expiresIn <= 0) {
+    throw createError(
+      "Durée de validité du token invalide.",
+      401,
+      "INVALID_TOKEN_EXPIRATION"
     );
   }
 
@@ -339,11 +376,10 @@ const generateAccessToken = ({ user, primaryRole, session }) => {
     },
     process.env.JWT_SECRET,
     {
-      expiresIn: ACCESS_TOKEN_EXPIRES_IN,
+      expiresIn,
     }
   );
 };
-
 
 // ==========================================
 // BUILD AUTHENTICATED USER RESPONSE
@@ -375,8 +411,6 @@ const buildUserResponse = (user, access) => ({
   schoolId: user.schoolId || null,
   mustChangePassword: user.mustChangePassword,
 });
-
-
 // ==========================================
 // LOGIN
 // ==========================================
@@ -408,6 +442,7 @@ const login = async ({ nomUtilisateur, password, req }) => {
   const normalizedUsername = nomUtilisateur.trim().toLowerCase();
 
   // Journalisation non bloquante.
+
   const safeLogLogin = async (data) => {
     try {
       await logLogin(data);
@@ -465,6 +500,7 @@ const login = async ({ nomUtilisateur, password, req }) => {
   }
 
   // Réinitialiser un verrouillage expiré.
+
   if (user.lockUntil && user.lockUntil <= now) {
     user.loginAttempts = 0;
     user.lockUntil = null;
@@ -533,6 +569,7 @@ const login = async ({ nomUtilisateur, password, req }) => {
   }
 
   // Un compte ACTIVE doit également être actif.
+
   if (!user.isActive) {
     await safeLogLogin({
       req,
@@ -580,12 +617,16 @@ const login = async ({ nomUtilisateur, password, req }) => {
   // ========================================
 
   let accessToken;
+  let expiresIn;
 
   try {
+    expiresIn = getSessionRemainingSeconds(session);
+
     accessToken = generateAccessToken({
       user,
       primaryRole: access.primaryRole,
       session,
+      expiresIn,
     });
   } catch (error) {
     // Si le JWT ne peut pas être généré,
@@ -616,14 +657,11 @@ const login = async ({ nomUtilisateur, password, req }) => {
   return {
     accessToken,
     refreshToken,
-    expiresIn: ACCESS_TOKEN_EXPIRES_IN,
+    expiresIn,
     mustChangePassword: user.mustChangePassword,
     user: buildUserResponse(user, access),
   };
 };
-
-
-
 // ==========================================
 // REFRESH ACCESS TOKEN
 // ==========================================
@@ -666,12 +704,20 @@ const refreshAccessToken = async ({ refreshToken, req }) => {
     }
 
     // Revalider les rôles et l'établissement à chaque renouvellement.
+
     const access = await validateUserAccess(user);
+
+    // Calculer la durée restante de la session.
+
+    const expiresIn = getSessionRemainingSeconds(session);
+
+    // Générer le nouveau JWT.
 
     const accessToken = generateAccessToken({
       user,
       primaryRole: access.primaryRole,
       session,
+      expiresIn,
     });
 
     await logLogin({
@@ -686,12 +732,14 @@ const refreshAccessToken = async ({ refreshToken, req }) => {
     return {
       accessToken,
       refreshToken: newRefreshToken,
-      expiresIn: ACCESS_TOKEN_EXPIRES_IN,
+      expiresIn,
       mustChangePassword: user.mustChangePassword,
       user: buildUserResponse(user, access),
     };
+
   } catch (error) {
     // Révoquer la nouvelle session si la validation échoue.
+
     if (session?._id && user?._id) {
       await revokeSession(session._id, user._id);
     }

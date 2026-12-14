@@ -14,6 +14,7 @@ const {
   getMe,
   getLoginHistory,
   activateAccount,
+  updatePreferredLanguage,
 } = require("../controllers/auth");
 
 const router = express.Router();
@@ -39,14 +40,19 @@ router.post("/activate-account", activateAccount);
 router.post("/logout", auth, logoutUser);
 
 // Changement du mot de passe
-// Accessible même si mustChangePassword = true
 router.post("/change-password", auth, changePassword);
 
 // Profil de l'utilisateur connecté
 router.get("/me", auth, getMe);
 
+// Modification de la langue préférée
+router.patch(
+  "/preferred-language",
+  auth,
+  updatePreferredLanguage
+);
+
 // Historique des connexions
-// Permission spécifique obligatoire
 router.get(
   "/login-history",
   auth,
