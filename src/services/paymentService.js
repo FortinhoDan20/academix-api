@@ -434,6 +434,7 @@ const createRegistrationPayment = async ({
 // CREATE TUITION PAYMENT
 // =====================================================
 
+
 const createTuitionPayment = async ({
   register,
   schoolId,
@@ -444,6 +445,15 @@ const createTuitionPayment = async ({
   tranche,
   session,
 }) => {
+  // 1. Vérifier que l'inscription est active.
+  if (register.registerStatus !== "ACTIVE") {
+    throw createError(
+      "Paiement refusé : seuls les élèves ayant une inscription active peuvent effectuer un paiement.",
+      403
+    );
+  }
+
+  // 2. Vérifier l'existence du groupe pédagogique.
   const classGroup = await ClassGroup.findOne({
     _id: register.classGroupId,
     schoolId,
@@ -454,10 +464,18 @@ const createTuitionPayment = async ({
     throw createError("Groupe pédagogique introuvable.", 404);
   }
 
-  if (!Number.isFinite(register.tuitionFee) || register.tuitionFee < 0) {
-    throw createError("Les frais scolaires de cette inscription sont invalides.", 409);
+  // 3. Vérifier la validité des frais scolaires.
+  if (
+    !Number.isFinite(register.tuitionFee) ||
+    register.tuitionFee < 0
+  ) {
+    throw createError(
+      "Les frais scolaires de cette inscription sont invalides.",
+      409
+    );
   }
 
+  // 4. Calculer le montant déjà payé.
   const alreadyPaid = roundMoney(
     (register.payments || []).reduce(
       (total, item) => total + Number(item.amount || 0),
@@ -465,20 +483,36 @@ const createTuitionPayment = async ({
     )
   );
 
-  const remaining = roundMoney(register.tuitionFee - alreadyPaid);
+  // 5. Calculer le solde restant.
+  const remaining = roundMoney(
+    register.tuitionFee - alreadyPaid
+  );
 
   if (remaining <= 0) {
-    throw createError("Les frais scolaires de cet élève sont déjà soldés.", 409);
-  }
-
-  if (amountPaid > remaining && !sameMoney(amountPaid, remaining)) {
     throw createError(
-      `Le montant dépasse le solde restant de ${remaining.toFixed(2)} USD.`
+      "Les frais scolaires de cet élève sont déjà soldés.",
+      409
     );
   }
 
-  const paymentNumber = await generatePaymentNumber(schoolId, session);
+  // 6. Vérifier que le paiement ne dépasse pas le solde.
+  if (
+    amountPaid > remaining &&
+    !sameMoney(amountPaid, remaining)
+  ) {
+    throw createError(
+      `Le montant dépasse le solde restant de ${remaining.toFixed(2)} USD.`,
+      409
+    );
+  }
 
+  // 7. Générer le numéro de paiement.
+  const paymentNumber = await generatePaymentNumber(
+    schoolId,
+    session
+  );
+
+  // 8. Créer le paiement.
   const [payment] = await Payment.create(
     [
       {
@@ -492,6 +526,7 @@ const createTuitionPayment = async ({
         paymentMode: paymentMode || null,
         month: month || null,
         tranche: tranche || null,
+
         contributionSnapshot: {
           applied: false,
           breakdownKnown: true,
@@ -507,7 +542,7 @@ const createTuitionPayment = async ({
     { session }
   );
 
-  // Historique des versements scolaires dans Register.
+  // 9. Enregistrer le versement dans l'historique de Register.
   register.payments.push({
     paymentId: payment._id,
     amount: roundMoney(amountPaid),
@@ -515,10 +550,12 @@ const createTuitionPayment = async ({
     date: payment.date,
   });
 
+  // 10. Sauvegarder l'inscription.
   // Le hook pre-validate de Register recalcule :
   // montantPaye, reste et paidStatus.
   await register.save({ session });
 
+  // 11. Retourner le paiement créé.
   return payment;
 };
 

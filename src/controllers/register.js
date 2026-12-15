@@ -209,7 +209,7 @@ const suspendRegistration = async (req, res) => {
   try {
     const schoolId = getSchoolId(req);
     const { registrationId } = req.params;
-    const { reason } = req.body;
+   const { reason } = req.body || {};
 
     if (!schoolId) {
       return res.status(403).json({
@@ -283,13 +283,15 @@ const cancelRegistration = async (req, res) => {
   try {
     const schoolId = getSchoolId(req);
     const { registrationId } = req.params;
-    const { reason } = req.body;
+    const { reason } = req.body || {};
 
     if (!schoolId) {
       return res.status(403).json({
         message: "Accès refusé : établissement non identifié.",
       });
     }
+
+   
 
     if (!registrationId || !reason) {
       return res.status(400).json({
